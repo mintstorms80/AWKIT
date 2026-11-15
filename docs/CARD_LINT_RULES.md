@@ -114,7 +114,7 @@ BASHPY = r"subprocess\.\w+\(\s*[\[(]?\s*[\"'](?:bash|sh)[\"']|os\.system\(\s*[\"
 GREPC = r"\bgrep\s+-[A-Za-z]*c[A-Za-z]*\s+[\"']\^\s*(?:def|class)\b"
 INSTALL = (r"\b(?:pip3?|uv\s+pip|npm|pnpm|yarn)\s+(?:install|add|i)\b|\buv\s+add\b|\bcargo\s+install\b|\bgo\s+get\b|"
            r"\b(?:apt(?:-get)?|winget|choco|brew)\s+install\b")
-NET = r"\b(?:curl|wget)\b|\bgit\s+(?:clone|fetch|pull)\b|Invoke-WebRequest|https?://"
+NET = r"\b(?:curl|wget)\b|\bgit\b(?:\s+-\S+(?:\s+(?:\"[^\"]*\"|'[^']*'|[^\s-]\S*))?)*\s+(?:clone|fetch|pull|ls-remote|remote\s+update|submodule\s+update)\b|Invoke-WebRequest|https?://"
 FAMILY = [  # (id, sev, scope, lanes, ext, regex, message)
  ("L20", "E", "exp",   "RCS", None,  APPROX,   "approximate number in an expected output -> measure it or write UNMEASURED"),
  ("L20", "W", "prose", "RCS", None,  APPROX,   "approximate number -> exact or UNMEASURED"),

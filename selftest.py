@@ -2268,6 +2268,40 @@ def section_learn(work):
           bool(out) and out[-1] == "HARVEST projects=2 suggestions=3 families=2 cross_project=1", out[-3:])
 
 
+def section_lint_git(work):
+    """K-01 (2.9.3): card-lint L33 sees `git` with option prefixes before clone / fetch / pull."""
+    G = new_project(work, "lintgit")
+    R = LINT_CARD_ROTE.replace("T-050", "T-099")
+    ROW2 = '| 2 | `python3 -c "print(1)" | tail -1` | `1` |'
+    (G / ".hermes/plans/cards").mkdir(parents=True, exist_ok=True)
+
+    def l33(cmd):
+        (G / ".hermes/plans/cards/T-099.md").write_bytes(R.replace(ROW2, f"| 2 | `{cmd}` | `ok` |").encode("utf-8"))
+        _rc, out = aw(G, "card-lint", "T-099")
+        return any("L33" in ln and "network" in ln for ln in out.splitlines())
+
+    hit = [l33(c) for c in ("git -c core.autocrlf=false clone C:/x y", "git -C d fetch", "git clone C:/x y", "git -C d pull --ff-only")]
+    miss = [l33(c) for c in ("git status", "git -C d diff --stat", "git -c core.pager=cat log -1")]
+    check("card-lint L33 (K-01): `git -c k=v clone`, `git -C d fetch`, `git clone`, `git -C d pull` in a STEPS row give L33 `network command`; `git status`, `git -C d diff --stat`, `git -c k=v log -1` give none",
+          all(hit) and not any(miss), (hit, miss))
+    hit2 = [l33(c) for c in ('git -C "C:/Users/x/My Project" pull --ff-only', "git -C 'C:/a b' fetch", "git ls-remote origin",
+                             "git remote update", "git -C d submodule update --init")]
+    miss2 = [l33(c) for c in ('git -C "C:/a b" status', "git remote -v", "git submodule status", "git log --grep pull",
+                              'git -C "C:/a b" log --grep fetch')]
+    check("card-lint L33 (S-04): a quoted option value, `git ls-remote`, `git remote update`, `git submodule update` give L33 `network command`; `git -C \"C:/a b\" status`, `git remote -v`, `git submodule status`, `git log --grep pull|fetch` give none",
+          all(hit2) and not any(miss2), (hit2, miss2))
+
+
+def section_ids(work):
+    """S-03 (2.9.3): next-id counts a bullet register row `- AUD-NN | ...`; prose bullets do not register ids."""
+    G = new_project(work, "ids")
+    led = G / ".hermes/plans/AUDIT_LEDGER.md"
+    led.write_bytes(led.read_bytes() + b"\n- AUD-13 | MED | x\n- see AUD-98 | y\nsee AUD-99\n")
+    _rc, out = aw(G, "next-id", "AUD")
+    check("next-id (S-03): a `- AUD-13 | MED | x` bullet registers AUD-13; `- see AUD-98 | y` and `see AUD-99` do not -> `next-id AUD` prints AUD-14",
+          out.strip().splitlines()[-1:] == ["AUD-14"], out)
+
+
 def main() -> int:
     t0 = time.time()
     given = len(sys.argv) > 1 and not sys.argv[1].startswith("-")
@@ -3290,6 +3324,8 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_shape(work)
     section_upgrade(work)
     section_learn(work)
+    section_lint_git(work)
+    section_ids(work)
     section_lint(work)
 
     # ---- every pristine check must still exist (allowing a documented rename)

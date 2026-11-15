@@ -1,11 +1,17 @@
 # CHANGELOG
 
-## Unreleased
-- `setup_project.py`: START_PLAN_PROMPT = v3 (strategist: route by files, a `## 9. Step specs` hand-off to the card engineer, cost rules); START_PROMPT item 3c0: a PLAN_latest with section 9 is not re-planned, cards are written only from it.
-- `start_plan.cmd`: profile from `PROFILE_PLAN` in `tools/kit.env` (env `AW_ARCH_PROFILE` wins). `start_architect.cmd`: model from `MODEL_CARDS`. `payload/tools/kit.env`: both keys, empty.
-- `payload/tools/aw.py`: card-lint L44 implemented in the engine (it existed only in `dev/card_lint_reference` and CARD_LINT_RULES): `Module: M-NN` must be a MODULES.md row and every OWNS entry must match an OWNS glob of that module.
+## 2.9.3 - 2026-11-15 (Author: Q-008 1A = D-23; START_PLAN_PROMPT v3 everywhere; K-01, S-03, S-04)
+- `setup_project.py`: START_PLAN_PROMPT_TEXT = v3 (strategist: route by files, `## 9. Step specs` hand-off to the card engineer, cost rules); START_PROMPT item 3c0: a PLAN_latest with section 9 is NOT re-planned, cards are written only from it.
+- `start_plan.cmd`: profile from `PROFILE_PLAN` in `tools/kit.env` (env `AW_ARCH_PROFILE` wins; empty = architect). `start_architect.cmd`: model from `MODEL_CARDS`. `payload/tools/kit.env`: both keys, empty.
 - `effort.py stage --plan` + `EFFORT_PLAN` in kit.env (strategist level; replaces EFFORT_HARD for the plan only, never raises it); `start_plan.cmd` and the v3 prompt use it.
-- `selftest.py`: ENGINE_BUDGET 1250 -> 1270; diff_lint missed 16 -> 15 of 39 (README: 24 caught); p2/u15 follow v3 and the two new kit.env keys.
+- `selftest.py`: ENGINE_BUDGET 1250 -> 1270 (L44, +14 lines); diff_lint missed 16 -> 15 of 39 (README 24 caught); p2/u15 expectations follow v3 and the two new kit.env keys.
+- `payload/tools/aw.py`: card-lint L44 implemented in the engine (it existed only in `dev/card_lint_reference` and CARD_LINT_RULES): `Module: M-NN` must be a MODULES.md row and every OWNS entry must match an OWNS glob of that module.
+
+### Fixed - card-lint L33 missed a networked `git` with options
+- `payload/tools/aw.py` L33 W pattern: `git` followed by option words (`git -c core.autocrlf=false clone ...`, `git -C dir fetch`, `git --no-pager pull`) is now a `network command`, like a bare `git clone`. Read-only `git status` / `git diff` / `git log` stay unmatched. A local source path is not told from a URL: both give the same WARN (K-01 second half, not done).
+- `selftest.py`: `section_lint_git`, 1 check (332 -> 333); RED on the 2.9.2 pattern.
+- `payload/tools/aw.py` `next_id` (S-03): a bullet register row `- AUD-NN | ...` now counts as a used id (the id is the first token after `- ` and is followed by ` |`); a prose bullet such as `- see AUD-98 | y` still does not. Same line count. `selftest.py`: `section_ids`, 1 check (333 -> 334).
+- `payload/tools/aw.py` L33 W pattern (S-04): a double- or single-quoted option value (`git -C "C:/a b" pull`) and the verbs `ls-remote`, `remote update`, `submodule update` are now a `network command`; `git push` stays an L25 ERROR; the message text is unchanged. Same text in `docs/CARD_LINT_RULES.md`. `selftest.py`: a second check in `section_lint_git` (334 -> 335).
 
 ## 2.9.2 - 2026-11-14
 ### Added - two rules from Rylaa/fable5.2-opus5.5-orchestrator (MIT)

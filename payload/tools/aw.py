@@ -585,7 +585,7 @@ def next_id(kind: str = "T") -> str:
         except OSError: continue
         # only REGISTER shapes count: a heading row, a card title "# T-001 - ...", a table row. Prose quoting an id is not a used id.
         for line in txt.splitlines():
-            m2 = re.match(r"\s*(?:(?:#+\s*|\|\s*)(?:\d{4}-\d{2}-\d{2}\s*\|?\s*)?)?(" + re.escape(kind) + r")-(\d{1,5})(?![0-9])", line)
+            m2 = re.match(r"\s*(?:(?:#+\s*|\|\s*)(?:\d{4}-\d{2}-\d{2}\s*\|?\s*)?|-\s+(?=" + re.escape(kind) + r"-\d{1,5}\s*\|))?(" + re.escape(kind) + r")-(\d{1,5})(?![0-9])", line)
             if m2: used.add(int(m2.group(2)))
     bdir = PLANS / "backups"
     if bdir.is_dir(): used.update(int(m.group(1)) for m in (rx.match(d.name) for d in bdir.iterdir()) if m)
@@ -700,7 +700,7 @@ FAMILY = [
     ("L28", "E", "all", "RCS", None, r"(?<![A-Za-z0-9])[A-Za-z]:\\", "Windows drive path -> use C:/ forward slashes or a relative path"),
     ("L28", "W", "all", "RCS", None, r"(?<![\w.:/-])/tmp/", "/tmp differs between bash and Windows python -> use gate_output/"),
     ("L33", "E", "cmd", "RC", None, r"\b(?:pip3?|uv\s+pip|npm|pnpm|yarn)\s+(?:install|add|i)\b|\buv\s+add\b|\bcargo\s+install\b|\bgo\s+get\b|\b(?:apt(?:-get)?|winget|choco|brew)\s+install\b", "install = new dependency -> author decision (Q-NNN)"),
-    ("L33", "W", "cmd", "RC", None, r"\b(?:curl|wget)\b|\bgit\s+(?:clone|fetch|pull)\b|Invoke-WebRequest|https?://", "network command -> only if the card needs it; else remove"),
+    ("L33", "W", "cmd", "RC", None, r"\b(?:curl|wget)\b|\bgit\b(?:\s+-\S+(?:\s+(?:\"[^\"]*\"|'[^']*'|[^\s-]\S*))?)*\s+(?:clone|fetch|pull|ls-remote|remote\s+update|submodule\s+update)\b|Invoke-WebRequest|https?://", "network command -> only if the card needs it; else remove"),
 ]; CMD_SECS = ("PRE-FLIGHT", "BACKUP", "STEPS", "RED PROOF", "GATE", "ROLLBACK", "EVIDENCE"); TBL_SECS = ("PRE-FLIGHT", "STEPS", "GATE")
 def _cells(ln: str) -> list:
     """Split a markdown table row on | outside `code spans`; callers strip the empty edge cells."""
