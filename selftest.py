@@ -2070,7 +2070,7 @@ def section_upgrade(work):
     rc_chk0, out_chk0 = sh([py, "-I", "-B", INIT, "--check", str(P1)])
     chk0_lines = [x.strip() for x in out_chk0.strip().splitlines() if not x.startswith("FIX:")]
     check("u15 init_project.py --check prints ENV missing_keys=<n> and LAUNCHER missing=<n> right before the unchanged last KIT-CHECK line",
-          rc_chk0 == 1 and len(chk0_lines) >= 3 and chk0_lines[-3].startswith("ENV missing_keys=%d" % (9 if OLDV == "2.6.4" else 6))
+          rc_chk0 == 1 and len(chk0_lines) >= 3 and chk0_lines[-3].startswith("ENV missing_keys=%d" % (10 if OLDV == "2.6.4" else 7))
           and chk0_lines[-2].startswith("LAUNCHER missing=3") and chk0_lines[-1].startswith("KIT-CHECK engine_same="), chk0_lines[-4:])
 
     # Apply upgrade on P1

@@ -24,7 +24,7 @@ where hermes >nul 2>&1 || (
 set "PY="
 where python >nul 2>&1 && set "PY=python"
 if not defined PY where py >nul 2>&1 && set "PY=py -3"
-if "%AW_ARCH_EFFORT%"=="" if defined PY if exist tools\effort.py for /f "delims=" %%L in ('%PY% -I -B tools\effort.py stage --level') do set "AW_ARCH_EFFORT=%%L"
+if "%AW_ARCH_EFFORT%"=="" if defined PY if exist tools\effort.py for /f "delims=" %%L in ('%PY% -I -B tools\effort.py stage --plan --level') do set "AW_ARCH_EFFORT=%%L"
 set "EFFORT_ARG="
 set "EFFORT_MSG="
 if defined AW_ARCH_EFFORT set "EFFORT_ARG=--reasoning %AW_ARCH_EFFORT%"

@@ -87,7 +87,7 @@ OFF-LIMITS: <beyond §1 NOT-TO-DO and .aw/frozen.txt | none>
 PIPELINE: STRATEGIST = you, claude-fable-5-2, START_PLAN.cmd → CARD ENGINEER = claude-opus-5-5, START_ARCHITECT.cmd, soul ARCHITECT v2.0: byte-exact cards, dry-runs, card-lint, queue → WORKER = deepseek-v4.1-flash, START_WORKER.cmd: runs cards literally, decides nothing.
 
 ROUTE (by files, first match wins)
-0. `python3 -I -B tools/effort.py stage` before anything else. Above `Session effort:` → ONE line (double-click START_PLAN.cmd again, or `/reasoning <level>` then `Session effort: <level>`) and stop; none stated → say unknown, go on.
+0. `python3 -I -B tools/effort.py stage --plan` before anything else. Above `Session effort:` → ONE line (double-click START_PLAN.cmd again, or `/reasoning <level>` then `Session effort: <level>`) and stop; none stated → say unknown, go on.
 1. QUEUE DONE in WORKLOG newer than the last ARCH-ACCEPT → soul §5 Accept: ratchet ONCE, `ARCH-ACCEPT` in AUDIT_LEDGER §8, one METRICS row. Stop.
 2. New project (PLAN_latest §1 Goal still `<fill>`):
    a. no QUESTIONNAIRE_*.md → skill plan-ambitious steps 0-2 on IDEA.md → ONE QUESTIONNAIRE_<date>.md from the template: IDEA.md sentences verbatim with line numbers (DECLARED); every elaboration item DECLARED, INFERRED or MISSING; one lettered question per item that changes scope, stack, DoD or money. No plan file. Stop.

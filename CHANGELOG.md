@@ -4,6 +4,7 @@
 - `setup_project.py`: START_PLAN_PROMPT = v3 (strategist: route by files, a `## 9. Step specs` hand-off to the card engineer, cost rules); START_PROMPT item 3c0: a PLAN_latest with section 9 is not re-planned, cards are written only from it.
 - `start_plan.cmd`: profile from `PROFILE_PLAN` in `tools/kit.env` (env `AW_ARCH_PROFILE` wins). `start_architect.cmd`: model from `MODEL_CARDS`. `payload/tools/kit.env`: both keys, empty.
 - `payload/tools/aw.py`: card-lint L44 implemented in the engine (it existed only in `dev/card_lint_reference` and CARD_LINT_RULES): `Module: M-NN` must be a MODULES.md row and every OWNS entry must match an OWNS glob of that module.
+- `effort.py stage --plan` + `EFFORT_PLAN` in kit.env (strategist level; replaces EFFORT_HARD for the plan only, never raises it); `start_plan.cmd` and the v3 prompt use it.
 - `selftest.py`: ENGINE_BUDGET 1250 -> 1270; diff_lint missed 16 -> 15 of 39 (README: 24 caught); p2/u15 follow v3 and the two new kit.env keys.
 
 ## 2.9.2 - 2026-11-14

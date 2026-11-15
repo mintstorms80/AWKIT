@@ -28,6 +28,10 @@ def levels():
     lo, hi, wk = env.get("EFFORT_DEFAULT") or "medium", env.get("EFFORT_HARD") or "ultra", env.get("EFFORT_WORKER") or "ultra"
     if lo in LEVELS and hi in LEVELS and LEVELS.index(lo) <= LEVELS.index(hi) and wk in LEVELS + ("auto",): return lo, hi, wk, ""
     return "medium", "ultra", "ultra", f" [kit.env EFFORT_DEFAULT={lo} EFFORT_HARD={hi} EFFORT_WORKER={wk} ignored: levels are {' '.join(LEVELS)} (+ auto for the worker), DEFAULT not above HARD]"
+def plan_level():
+    for ln in rd(ROOT / "tools/kit.env").splitlines():
+        if ln.startswith("EFFORT_PLAN="): v = ln.split("=", 1)[1].strip(); return v if v in LEVELS else ""
+    return ""
 def worklog(): return re.findall(rf"(?m)^## ({ID}) \| [^|\n]*\| (PASS|FAIL) \|", rd(PL / "WORKLOG.md"))
 def facts(t):   # (lane, status, STEPS rows, OWNS lines, fenced bytes outside DRY-RUN PROOF)
     h = re.search(r"(?m)^Status: (\w+) \| Lane: (ROTE|CENSUS|SPEC) \|", t); sec = fence = ""; steps = owns = fb = 0
@@ -75,7 +79,9 @@ def main(av):
     if "--out" in av and av.index("--out") + 1 < len(av): out = av[av.index("--out") + 1]; pos = [a for a in pos if a != out]
     lo, hi, wk, note = levels(); cmd, arg = (pos + ["", ""])[:2]
     def say(level, who, rule, why): print(level if only else f"EFFORT {level} {who} {rule} {why}{note}"); return 0
-    if cmd == "stage": return say(*(lambda r: (r[0], "architect", r[1], r[2]))(judge_stage(lo, hi)))
+    if cmd == "stage":
+        r = judge_stage(lo, hi); pl = plan_level()  # --plan (START_PLAN.cmd, the strategist): kit.env EFFORT_PLAN replaces HARD, never raises it
+        return say(pl if "--plan" in av and pl and r[0] == hi and LEVELS.index(pl) < LEVELS.index(hi) else r[0], "architect", r[1], r[2])
     if cmd == "card" and arg: return say(*(lambda r: (r[0], "worker", r[1], r[2]))(judge_card(arg, lo, hi, wk)))
     if cmd in ("queue", "block"):
         q = Path(arg) if arg else newest_queue(); t = rd(q) if q else ""
