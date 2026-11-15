@@ -48,7 +48,7 @@ Read `.hermes/plans/PLAYBOOK.md` first (roles, decision rights, file ownership, 
 | `ask "text"` | append `Q-NNN` to `QUESTIONS.md` (the worker channel; cannot forge `ANSWER` lines) |
 | `answer Q-NNN "text"` | append the answer line (architect/author channel) |
 | `next-id [T|CHK|SPEC|AUD|F|P|Q|D|M|W|PH]` | next free id: register rows, `# T-NNN` card titles and `backups/T-NNN` (prose and examples are ignored) |
-| `card-lint CARD|ID [--strict]` | card check, a SUBSET of `docs/CARD_LINT_RULES.md` (23 of 39 reference mutants caught, see `docs/HONEST_LIMITS.md`) (`LINT ERROR|WARN <id> line <n>: ...`, last line `CARD-LINT OK|FAIL`) |
+| `card-lint CARD|ID [--strict]` | card check, a SUBSET of `docs/CARD_LINT_RULES.md` (24 of 39 reference mutants caught, see `docs/HONEST_LIMITS.md`) (`LINT ERROR|WARN <id> line <n>: ...`, last line `CARD-LINT OK|FAIL`) |
 | `queue-check QUEUE.md` | Chain line grammar + card files + `ran=` arithmetic + OWNS overlap |
 | `modules` | validate the `MODULES.md` registry table (ids, deps, cycles, wave order, one owner per file) |
 | `improve` | read-only self-improve loop check (`.hermes/plans/SELF_IMPROVE.md`): OPEN/IGNORED F-NNN, repeated topics, proposals not VERIFIED; last line `IMPROVE OK` or `IMPROVE ACTION <n>` |

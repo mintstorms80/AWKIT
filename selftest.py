@@ -142,7 +142,7 @@ MARKERS = [
 FORBIDDEN_CMDS = {"integrity", "ratchet", "gate", "audit", "doctor", "start", "restore", "backup", "patch", "report", "ask", "answer",
                   "next-id", "card-lint", "queue-check", "modules", "improve"}
 RE_WR = re.compile(r"worker_report\.py\s+(--[a-z-]+)")
-ENGINE_BUDGET = 1250   # CONTRACT asks ~900; v2.0.1 (17 commands incl. the card linter, a subset of the 46 rules) measured 1226 lines
+ENGINE_BUDGET = 1270   # CONTRACT asks ~900; v2.0.1 (17 commands incl. the card linter, a subset of the 46 rules) measured 1226 lines
 
 
 def kit_files(kit: Path):
@@ -316,7 +316,7 @@ def section_lint(work: Path):
     pr = subprocess.run([sys.executable, "-B", str(KIT / "dev/card_lint_reference/lint_probe.py"), "selftest"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     check("dev/card_lint_reference: the reference linter passes its own selftest on the published rules (docs/CARD_LINT_RULES.md names it)", pr.returncode == 0 and "SELFTEST PASS" in pr.stdout, (pr.stdout + pr.stderr)[-300:])
     dl = subprocess.run([sys.executable, "-B", str(KIT / "dev/card_lint_reference/diff_lint.py"), str(KIT)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    check("dev/diff_lint: engine card-lint vs the reference = 4 fixtures clean, 16 of 39 variants missed (the numbers HONEST_LIMITS, README, both guides and START_HERE state: change them together)", "fixtures_diff=0 mutants=39 missed=16 " in dl.stdout, dl.stdout[-250:])
+    check("dev/diff_lint: engine card-lint vs the reference = 4 fixtures clean, 15 of 39 variants missed (the numbers HONEST_LIMITS, README, both guides and START_HERE state: change them together)", "fixtures_diff=0 mutants=39 missed=15 " in dl.stdout, dl.stdout[-250:])
     qt = (KIT / "payload/.hermes/plans/cards/QUEUE.template.md").read_text(encoding="utf-8")
     chain_lines = [ln.strip()[:40] for ln in qt.splitlines() if ln.strip().startswith("Chain:")]
     check("QUEUE.template.md has exactly one Chain: line (queue-check counts indented ones: a worked example made every copy fail)", len(chain_lines) == 1, chain_lines)
@@ -2070,7 +2070,7 @@ def section_upgrade(work):
     rc_chk0, out_chk0 = sh([py, "-I", "-B", INIT, "--check", str(P1)])
     chk0_lines = [x.strip() for x in out_chk0.strip().splitlines() if not x.startswith("FIX:")]
     check("u15 init_project.py --check prints ENV missing_keys=<n> and LAUNCHER missing=<n> right before the unchanged last KIT-CHECK line",
-          rc_chk0 == 1 and len(chk0_lines) >= 3 and chk0_lines[-3].startswith("ENV missing_keys=%d" % (7 if OLDV == "2.6.4" else 4))
+          rc_chk0 == 1 and len(chk0_lines) >= 3 and chk0_lines[-3].startswith("ENV missing_keys=%d" % (9 if OLDV == "2.6.4" else 6))
           and chk0_lines[-2].startswith("LAUNCHER missing=3") and chk0_lines[-1].startswith("KIT-CHECK engine_same="), chk0_lines[-4:])
 
     # Apply upgrade on P1
@@ -2180,7 +2180,7 @@ def section_upgrade(work):
     spp_txt = spp.read_text(encoding="utf-8") if spp.is_file() else ""
     check("p2 setup_project.py installs START_PLAN.cmd, UPGRADE_KIT.cmd and .hermes/START_PLAN_PROMPT.md (which forbids writing cards/queues and points to START_ARCHITECT.cmd)",
           rc_sp == 0 and (SP / "START_PLAN.cmd").is_file() and (SP / "UPGRADE_KIT.cmd").is_file()
-          and spp.is_file() and "Never write a task card" in spp_txt and "START_ARCHITECT.cmd" in spp_txt, (rc_sp, spp_txt[:200]))
+          and spp.is_file() and "Never write cards, queues" in spp_txt and "START_ARCHITECT.cmd" in spp_txt, (rc_sp, spp_txt[:200]))
 
     # p1: start_plan.cmd passes -m from MODEL_PLAN, and when empty falls back to default model
     fbin = work / "fakebin_plan"

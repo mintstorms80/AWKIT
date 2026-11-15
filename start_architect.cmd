@@ -8,6 +8,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 if not exist tools\aw.py (echo Run awkit\new_project.cmd first. & pause & exit /b 1)
 if "%AW_ARCH_PROFILE%"=="" set "AW_ARCH_PROFILE=architect"
+if "%AW_ARCH_MODEL%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "MODEL_CARDS=" tools\kit.env') do set "AW_ARCH_MODEL=%%B"
 if "%AW_ARCH_MODEL%"=="" set "AW_ARCH_MODEL=claude-sonnet-5-5"
 if "%AW_ARCH_PROVIDER%"=="" set "AW_ARCH_PROVIDER=anthropic"
 where hermes >nul 2>&1 || (echo hermes CLI not found in PATH. & pause & exit /b 1)

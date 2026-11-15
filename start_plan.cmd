@@ -13,6 +13,7 @@ if not exist tools\aw.py (
 if "%AW_PLAN_MODEL%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "MODEL_PLAN=" tools\kit.env') do set "AW_PLAN_MODEL=%%B"
 if "%AW_PLAN_MODEL%"=="" set "AW_PLAN_MODEL=%AW_ARCH_MODEL%"
 if "%AW_PLAN_MODEL%"=="" set "AW_PLAN_MODEL=claude-sonnet-5-5"
+if "%AW_ARCH_PROFILE%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "PROFILE_PLAN=" tools\kit.env') do set "AW_ARCH_PROFILE=%%B"
 if "%AW_ARCH_PROFILE%"=="" set "AW_ARCH_PROFILE=architect"
 if "%AW_ARCH_PROVIDER%"=="" set "AW_ARCH_PROVIDER=anthropic"
 where hermes >nul 2>&1 || (

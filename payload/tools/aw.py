@@ -815,6 +815,16 @@ def _overlap(a: str, b: str) -> bool:
     return bool(pre and suf)
 
 
+def _module_owns(mid: str):
+    """OWNS globs of module `mid` from MODULES.md; None when the file or the row is missing."""
+    p = PLANS / "MODULES.md"
+    if not p.is_file(): return None
+    for ln in rtext(p).replace("\r\n", "\n").split("\n"):
+        if not ln.strip().startswith("|"): continue
+        c = [x.strip() for x in _cells(ln)]
+        if c and c[0] == "": c = c[1:]
+        if len(c) > 3 and c[0].strip("`") == mid: return _owns_cell(c[3])
+    return None
 def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
     out: list = []
     def add(sev, rule, ln, msg):
@@ -863,6 +873,12 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
             if _overlap(o, prot):
                 add("ERROR", "L08", 1, f"OWNS {o!r} overlaps {prot!r} ({why}) -> LAW-8; the architect re-baselines, the card does not")
                 break
+    if d["module"] and d["module"] != "-":  # L44: Module: M-NN must be a MODULES.md row and every OWNS entry inside that row's OWNS globs
+        mg = _module_owns(d["module"])
+        if mg is None: add("ERROR", "L44", 3, f"Module {d['module']} is not a row of MODULES.md -> register it or use `-`")
+        else:
+            for o in d["owns"]:
+                if not matches(o, mg): add("ERROR", "L44", 1, f"OWNS {o!r} is outside module {d['module']} ({', '.join(mg) or 'no OWNS'}) -> cross-module write; fix the card or the registry")
     always = always or [x for x in DEFAULT_ALWAYS.split(",") if x]
     def owned(p: str) -> bool:
         return matches(p, d["owns"]) or matches(p, always) or re.search(r"[$()~<>]", p) is not None
