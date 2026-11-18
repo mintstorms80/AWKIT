@@ -421,16 +421,20 @@ def card_owns(cid: str) -> list[str]:
 def cmd_audit(pos, fl, kv) -> int:
     c = cfg()
     if len(pos) > 1: die("usage: aw.py audit [T-NNN] -> one id (the card being closed)", 2)
-    task = pos[0] if pos else None
+    task = pos[0] if pos else None; chk = "--check" in fl   # --check (S-08): the acceptor's re-run, no ledger write, own gate file
     if task: chk_id(task)
-    owns_env = [x for x in os.environ.get("OWNS", "").split(",") if x]; bad = 0; ok, gline, _, _ = run_gate(f"audit-{task or 'adhoc'}", c)
+    owns_env = [x for x in os.environ.get("OWNS", "").split(",") if x]; bad = 0; ok, gline, _, _ = run_gate(f"audit-{'check-' if chk else ''}{task or 'adhoc'}", c)
     print(gline); bad += 0 if ok else 1; irc, iline = _integrity(set(), {}); bad += irc
     if "UNMEASURED" in iline:   # no baseline = nothing to compare against: a PASS here would be a silent skip
         print("INTEGRITY-FAIL no baseline -> a card audit needs one: python3 -I -B tools/aw.py integrity --write-baseline --i-am-architect")
         bad += 1
     sn, sl = secrets_scan(); print(f"SECRETS {'OK' if not sn else 'FAIL ' + str(sn)} (names/lines only, never contents)")
     for x in sl[:10]: print("   ", x)
-    bad += 1 if sn else 0; rec = start_rec(); ostat, out = owns_check(owns_env, c)
+    bad += 1 if sn else 0; rec = start_rec(); ostat, out = owns_check(owns_env, c); lgk = ".hermes/plans/AUDIT_LEDGER.md"
+    if chk and lgk in out:   # the worker's own RE-AUDIT blocks after `start` are not a write outside OWNS; any other line still is
+        s0 = to_int(((rec or {}).get("files") or {}).get(lgk, [-1])[0]); raw = (PLANS / "AUDIT_LEDGER.md").read_bytes(); tl = raw[s0:].decode("utf-8", "replace").lstrip("\r\n") if 0 <= s0 <= len(raw) else ""
+        if tl.startswith("### RE-AUDIT ") and jload(AW / "ledger.json", {}).get("sha") == sha(raw) and all(x.startswith(("### RE-AUDIT ", "- GATE ", "- INTEGRITY", "- secrets=", "- WARN ", "- verdict=")) for x in tl.splitlines() if x.strip()):
+            out = [x for x in out if x != lgk]; ostat = f"{len(out)} outside OWNS" if out else "ok (AUDIT_LEDGER.md: RE-AUDIT blocks only, --check)"
     if task and (not rec or rec.get("task") != task):  # a card audit without its own marker is unmeasurable
         print(f"   NOTE .aw/task-start is {rec.get('task')!r}, not {task!r} -> run `aw.py start {task}` at the card start")
         out = out + ["OWNS UNMEASURED (task-start mismatch)"]
@@ -459,7 +463,7 @@ def cmd_audit(pos, fl, kv) -> int:
             warn = "WARN WORKLOG older than newest gate_output (missing entry?)"; print(warn)
     lw = ledger_tail_warn()
     if lw: print(lw)
-    if task:
+    if task and not chk:
         blk = (f"\n### RE-AUDIT {now()} after {task}\n- {gline}\n- {iline}\n- secrets={'OK' if not sn else 'FAIL'} owns={ostat} {sline}".rstrip()
                + (f"\n- {warn}" if warn else "") + f"\n- verdict={'PASS' if not bad else 'FAIL'}\n")
         r = ledger_append(blk); print("LEDGER", r); bad += 0 if r == "ok" else 1
@@ -1228,7 +1232,7 @@ def cmd_doctor(pos, fl, kv) -> int:
 VAL_FLAGS = ("--allow", "--raise")   # every flag that takes a value (kit-lint reads this too)
 COMMANDS = {
     "gate": (cmd_gate, "gate [label]", ()),
-    "audit": (cmd_audit, "audit [T-NNN]", ()),
+    "audit": (cmd_audit, "audit [T-NNN] [--check]", ("--check",)),
     "integrity": (cmd_integrity, "integrity [--write-baseline --i-am-architect] [--allow g1,g2]", ("--write-baseline", "--i-am-architect")),
     "ratchet": (cmd_ratchet, "ratchet [--raise N --i-am-architect]", ("--i-am-architect",)),
     "doctor": (cmd_doctor, "doctor", ()),

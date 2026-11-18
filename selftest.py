@@ -2203,6 +2203,26 @@ def section_upgrade(work):
           "-m claude-sonnet-5-5" in p_def and "START_PLAN_PROMPT.md" in p_def
           and "-m claude-opus-5-5" in p_set and "START_PLAN_PROMPT.md" in p_set, (p_def, p_set))
 
+    # u20 (S-09): a same-version kit hotfix (aw.py changed after the KIT_VERSION X commit, still X) is REPLACE on the next upgrade, not LOCAL
+    hk = work / "u20_kit"
+    shutil.copytree(KIT, hk, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+    hgit = lambda *a: subprocess.run(["git", "-C", str(hk), "-c", "user.name=T", "-c", "user.email=t@e", "-c", "core.autocrlf=false", *a], check=True, capture_output=True, env=genv)
+    (hk / "payload/.aw/KIT_VERSION").write_text("2.99.1\n", encoding="utf-8", newline="\n")
+    hgit("init", "-q"); hgit("add", "-A"); hgit("commit", "-q", "-m", "X")
+    (hk / "payload/tools/aw.py").write_bytes((hk / "payload/tools/aw.py").read_bytes() + b"# same-version hotfix\n")
+    hgit("commit", "-q", "-am", "hotfix, still X")
+    p20 = work / "upg_u20"
+    subprocess.run([py, "-I", "-B", str(hk / "init_project.py"), str(p20), "--name", "u20", "--lang", "bg", "--owner", "Owner"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(p20), "init", "-q"], check=True, env=genv)
+    subprocess.run(["git", "-C", str(p20), "add", "-A"], check=True, env=genv)
+    subprocess.run(["git", "-C", str(p20), "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init"], check=True, env=genv)
+    (hk / "payload/.aw/KIT_VERSION").write_text("2.99.2\n", encoding="utf-8", newline="\n")
+    (hk / "payload/tools/aw.py").write_bytes((hk / "payload/tools/aw.py").read_bytes() + b"# the 2.99.2 change\n")
+    hgit("commit", "-q", "-am", "Y")
+    rc20, out20 = sh([py, "-I", "-B", str(hk / "upgrade_project.py"), str(p20)])
+    check("u20 upgrade_project.py (S-09): a project installed from a kit commit that changed tools/aw.py after the KIT_VERSION 2.99.1 commit (still 2.99.1) gets `REPLACE tools/aw.py` and `local=0` on the 2.99.2 upgrade",
+          rc20 == 0 and "REPLACE tools/aw.py" in out20.splitlines() and "KIT-UPGRADE PLAN from=2.99.1 to=2.99.2" in out20 and " local=0 " in out20, [x for x in out20.splitlines() if not x.startswith("SAME ")])
+
 
 def section_learn(work):
     """M-07 (2.9.0): learn.py kit-behind / stale-proposal (l1-l3) and dev/harvest.py (h1-h4)."""
@@ -2245,6 +2265,15 @@ def section_learn(work):
     check("l3 learn.py: stale-proposal fires for a PROPOSED row with 3 later METRICS rows (cites PROPOSALS.md:3, a VERIFIED row and a same-day row do not count) and is silent at 2 later rows",
           "LEARN SUGGEST stale-proposal | P-01 PROPOSED since 2026-01-01, 3 later METRICS rows, PROPOSALS.md:3" in o_3 and "P-02" not in o_3
           and "stale-proposal" not in o_2, (o_3, o_2))
+    led = ("AUD-01 | HIGH | a | OPEN\nAUD-02 | HIGH | b | OPEN\nAUD-03 | MED | c | OPEN\nAUD-03 | MED | c | OPEN\nAUD-04 | LOW | d | FIXED\n"
+           "### 2026-01-02 STATUS AUD-01 FIXED | g\n- 2026-01-02 AUD-02 FIXED. prose, not a status row\n### 2026-01-03 STATUS AUD-04 OPEN | reopened\n")
+    p4a, p4b = proj("status4a"), proj("status4b")
+    (p4a / ".hermes/plans/AUDIT_LEDGER.md").write_text(led, encoding="utf-8", newline="\n")
+    (p4b / ".hermes/plans/AUDIT_LEDGER.md").write_text(led + "".join(f"AUD-{n:02d} | LOW | e | OPEN\n" for n in range(5, 10)), encoding="utf-8", newline="\n")
+    (_r4a, o_4a), (_r4b, o_4b) = learn(p4a), learn(p4b)
+    check("l4 learn.py (S-07): a later `STATUS AUD-NN FIXED|OPEN` row wins over the finding row, prose `AUD-02 FIXED.` does not, a repeated id counts once: `1 CRIT/HIGH OPEN: AUD-02, AUDIT_LEDGER.md:2`, no backlog at 3 open, `8 OPEN findings` with 5 more",
+          "LEARN SUGGEST open-severe | 1 CRIT/HIGH OPEN: AUD-02, AUDIT_LEDGER.md:2 |" in o_4a and "ledger-backlog" not in o_4a
+          and "LEARN SUGGEST ledger-backlog | 8 OPEN findings |" in o_4b, (o_4a, o_4b))
 
     def tree_sha(p):
         h = hashlib.sha256()
@@ -2300,6 +2329,33 @@ def section_ids(work):
     _rc, out = aw(G, "next-id", "AUD")
     check("next-id (S-03): a `- AUD-13 | MED | x` bullet registers AUD-13; `- see AUD-98 | y` and `see AUD-99` do not -> `next-id AUD` prints AUD-14",
           out.strip().splitlines()[-1:] == ["AUD-14"], out)
+
+
+def section_audit_rerun(work):
+    """S-08 (2.9.4): `audit T-NNN --check` = the acceptor's re-run: no ledger write, own gate file, the worker's RE-AUDIT blocks are not outside OWNS."""
+    def put(P, rel, data):
+        (P / rel).parent.mkdir(parents=True, exist_ok=True)
+        (P / rel).write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+    A = new_project(work, "auditcheck")
+    ap = A / ".hermes/plans"
+    aw(A, "gate", "baseline")
+    aw(A, "ratchet", "--raise", "3", "--i-am-architect")
+    put(A, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
+    aw(A, "integrity", "--write-baseline", "--i-am-architect")
+    aw(A, "start", "T-050")
+    put(A, "src/a.py", "x = 1\n")
+    rc0, out0 = aw(A, "audit", "T-050", env={"OWNS": "src/a.py"})
+    keep = [ap / "AUDIT_LEDGER.md", A / ".aw/ledger.json", ap / "gate_output/audit-T-050.txt"]
+    before = [p.read_bytes() for p in keep]
+    rc1, out1 = aw(A, "audit", "T-050", "--check", env={"OWNS": "src/a.py"})
+    check("a1 audit --check (S-08): after the worker's `audit T-050` (1 RE-AUDIT block) the re-run gives rc 0 `AUDIT PASS`, leaves AUDIT_LEDGER.md, .aw/ledger.json and audit-T-050.txt byte-identical and writes gate_output/audit-check-T-050.txt",
+          rc0 == 0 and before[0].count(b"### RE-AUDIT ") == 1 and rc1 == 0 and out1.strip().splitlines()[-1:] == ["AUDIT PASS"]
+          and [p.read_bytes() for p in keep] == before and (ap / "gate_output/audit-check-T-050.txt").is_file(), (out0, out1))
+    (ap / "AUDIT_LEDGER.md").write_bytes(before[0] + b"- AUD-99 | LOW | rogue line | OPEN\n")
+    rc2, out2 = aw(A, "audit", "T-050", "--check", env={"OWNS": "src/a.py"})
+    check("a2 audit --check (S-08): one more line after the RE-AUDIT block (`- AUD-99 | LOW | rogue line | OPEN`, no new heading) stays a write outside OWNS: rc 1, `AUDIT FAIL`, `OUT .hermes/plans/AUDIT_LEDGER.md`",
+          rc2 == 1 and "AUDIT FAIL" in out2 and "OUT .hermes/plans/AUDIT_LEDGER.md" in out2, out2)
 
 
 def main() -> int:
@@ -3326,6 +3382,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_learn(work)
     section_lint_git(work)
     section_ids(work)
+    section_audit_rerun(work)
     section_lint(work)
 
     # ---- every pristine check must still exist (allowing a documented rename)

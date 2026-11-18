@@ -61,6 +61,17 @@ def git_versions() -> dict:
     return out
 
 
+def version_commits(vmap: dict, old_v: str) -> list[str]:
+    """S-09: every kit commit whose payload/.aw/KIT_VERSION is old_v (its bump commit up to the next bump), so a same-version hotfix is not LOCAL."""
+    first = vmap[old_v]
+    nxt = sorted((vtuple(v), h) for v, h in vmap.items() if h != "WORKING" and vtuple(v) > vtuple(old_v))
+    if first == "WORKING":
+        return [first]
+    r = subprocess.run(["git", "-C", str(KIT), "rev-list", "--reverse", "--ancestry-path", f"{first}..{nxt[0][1] + '^' if nxt else 'HEAD'}"],
+                       capture_output=True, text=True)
+    return [first] + (r.stdout.split() if r.returncode == 0 else [])
+
+
 def load_tree(sha: str) -> dict[str, bytes]:
     if sha == "WORKING":
         return {p.relative_to(KIT).as_posix(): p.read_bytes() for p in KIT.rglob("*") if p.is_file() and ".git" not in p.parts}
@@ -173,12 +184,16 @@ def upgrade(target: Path, apply: bool = False) -> int:
         return refuse("kit has no git history (use `python3 init_project.py <dir>` to stage into kit_stage/)")
     if old_v not in vmap:
         return refuse(f"target version {old_v} is not in the kit's git history (use init_project.py -> kit_stage/)")
-    old_blobs = load_tree(vmap[old_v])
+    old_trees = [load_tree(h) for h in version_commits(vmap, old_v)]
+    old_blobs = old_trees[0]
+
+    def old_cands_of(path: str, s: dict) -> list[bytes]:   # the renders of path in ANY kit commit that carries old_v
+        return [c for t in old_trees for c in candidates(t.get(path), s)]
     subs = extract_subs(target)
     if not subs:
         return refuse("cannot extract PROJECT_NAME/OWNER/REPLY_LANG from .hermes/prompts/ARCHITECT.md")
     arch_dst = (target / ".hermes/prompts/ARCHITECT.md").read_bytes()
-    if arch_dst not in candidates(old_blobs.get("payload/.hermes/prompts/ARCHITECT.md"), subs) + candidates((PAYLOAD / ".hermes/prompts/ARCHITECT.md").read_bytes(), subs):
+    if arch_dst not in old_cands_of("payload/.hermes/prompts/ARCHITECT.md", subs) + candidates((PAYLOAD / ".hermes/prompts/ARCHITECT.md").read_bytes(), subs):
         return refuse("installed .hermes/prompts/ARCHITECT.md cannot be reproduced from its kit version")
 
     lang_code = "bg" if subs["REPLY_LANG"] == "Bulgarian" else "en"
@@ -202,9 +217,9 @@ def upgrade(target: Path, apply: bool = False) -> int:
         if cur in new_cands and rel != ".aw/KIT_VERSION":
             actions.append(("SAME", rel, rendered_lf))
             continue
-        old_cands = candidates(old_blobs.get(f"payload/{rel}"), subs)
+        old_cands = old_cands_of(f"payload/{rel}", subs)
         if rel == ".hermes/plans/GUIDE.md":
-            old_cands += candidates(old_blobs.get(f"docs/GUIDE.{lang_code}.md"), subs)
+            old_cands += old_cands_of(f"docs/GUIDE.{lang_code}.md", subs)
         if cur in old_cands or cur in new_cands:
             actions.append(("SAME" if cur in new_cands else "REPLACE", rel, rendered_lf))
         else:
@@ -230,7 +245,7 @@ def upgrade(target: Path, apply: bool = False) -> int:
             continue
         new_lf = ksrc.read_bytes().replace(b"\r\n", b"\n")
         dst = target / dst_name
-        old_cands = candidates(old_blobs.get(kit_name), {})
+        old_cands = old_cands_of(kit_name, {})
         if not dst.is_file():
             actions.append(("ADD", dst_name, new_lf))
         elif dst.read_bytes() in [new_lf, new_lf.replace(b"\n", b"\r\n")]:

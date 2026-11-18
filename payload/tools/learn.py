@@ -95,11 +95,16 @@ if tot >= 10 and fails * 5 > tot:
 
 # 3. open findings: severity mix and age (two real ledger shapes: table rows and `### AUD-NN | SEV | date | STATUS`)
 led = lines(PL / "AUDIT_LEDGER.md")
-openr = []
+st = {}   # AUD-NN -> [severity, is_open, first line]; a later `STATUS AUD-NN <state>` row wins, an id counts once (S-07)
 for i, ln in enumerate(led, 1):
     m = re.search(r"\b(AUD-\d+)\b\s*\|\s*(CRIT|HIGH|MED|LOW)\b(.*)", ln)
-    if m and re.search(r"\|\s*(OPEN|AUTHOR)\b", m.group(3)):
-        openr.append((m.group(1), m.group(2), i))
+    if m:
+        e = st.setdefault(m.group(1), [m.group(2), False, i])
+        e[0], e[1] = m.group(2), bool(re.search(r"\|\s*(OPEN|AUTHOR)\b", m.group(3)))
+    for sid, state in re.findall(r"\bSTATUS (AUD-\d+) (OPEN|AUTHOR|FIXED|WONTFIX)\b", ln):
+        if sid in st:
+            st[sid][1] = state in ("OPEN", "AUTHOR")
+openr = [(k, v[0], v[2]) for k, v in st.items() if v[1]]
 hi = [x for x in openr if x[1] in ("CRIT", "HIGH")]
 if hi:
     sug("open-severe", f"{len(hi)} CRIT/HIGH OPEN: {', '.join(x[0] for x in hi[:5])}, AUDIT_LEDGER.md:{hi[0][2]}", "a card or a QUESTION per finding before any new feature")

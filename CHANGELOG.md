@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2.9.4 - 2026-11-18 (Author: Q-012 1A = D-25; Q-013 1A = D-26; S-07, S-08, S-09)
+- `payload/tools/learn.py` (S-07, AUD-26): `open-severe` and `ledger-backlog` keep one state per `AUD-NN`; a later `### <date> STATUS AUD-NN FIXED` (or OPEN, AUTHOR, WONTFIX) row wins over the finding row, prose such as `AUD-13 FIXED.` does not, and a repeated id counts once. `selftest.py`: check `l4` in `section_learn` (335 -> 336).
+- `payload/tools/aw.py` (S-08, AUD-25, P-06): `audit T-NNN --check` is the acceptor's re-run: the gate output goes to `gate_output/audit-check-T-NNN.txt` (the worker's `audit-T-NNN.txt` stays), no `RE-AUDIT` block and no `.aw/ledger.json` write, and `AUDIT_LEDGER.md` is not outside OWNS when everything after its start size is the worker's own `RE-AUDIT` blocks and `.aw/ledger.json` still matches the file. Acceptor rule: run `aw.py audit T-NNN --check` BEFORE appending `### ARCH-ACCEPT`. Without `--check` the command is unchanged. `selftest.py`: `section_audit_rerun` a1, a2 (336 -> 338); `aw.py` 1264 -> 1268 lines (ENGINE_BUDGET 1270 unchanged).
+- `upgrade_project.py` (S-09, AUD-23, P-05): the old-version candidates come from EVERY kit commit that carries the target's `KIT_VERSION` (its bump commit up to the next bump), so a same-version hotfix of an engine file or launcher is `REPLACE`, not `LOCAL`; refusals and output format unchanged. `selftest.py`: `u20` in `section_upgrade` (338 -> 339).
+
 ## 2.9.3 - 2026-11-15 (Author: Q-008 1A = D-23; START_PLAN_PROMPT v3 everywhere; K-01, S-03, S-04)
 - `setup_project.py`: START_PLAN_PROMPT_TEXT = v3 (strategist: route by files, `## 9. Step specs` hand-off to the card engineer, cost rules); START_PROMPT item 3c0: a PLAN_latest with section 9 is NOT re-planned, cards are written only from it.
 - `start_plan.cmd`: profile from `PROFILE_PLAN` in `tools/kit.env` (env `AW_ARCH_PROFILE` wins; empty = architect). `start_architect.cmd`: model from `MODEL_CARDS`. `payload/tools/kit.env`: both keys, empty.
