@@ -84,7 +84,7 @@ GOAL:       PLAN_latest §1 (new project: IDEA.md) | override: <1-3 lines>
 NOTE:       <Author facts or rulings not yet in DECISIONS.md or AUTHOR_ANSWERS | none>
 OFF-LIMITS: <beyond §1 NOT-TO-DO and .aw/frozen.txt | none>
 
-PIPELINE: STRATEGIST = you, claude-fable-5-2, START_PLAN.cmd → CARD ENGINEER = claude-opus-5-5, START_ARCHITECT.cmd, soul ARCHITECT v2.0: byte-exact cards, dry-runs, card-lint, queue → WORKER = deepseek-v4.1-flash, START_WORKER.cmd: runs cards literally, decides nothing.
+PIPELINE: STRATEGIST = you, claude-opus-5-5 ultra, START_PLAN.cmd → CARD ENGINEER = claude-opus-5-5 high/medium, START_ARCHITECT.cmd, soul ARCHITECT v2.0: byte-exact cards, dry-runs, card-lint, queue → WORKER = deepseek-v4.1-flash, START_WORKER.cmd: runs cards literally, decides nothing.
 
 ROUTE (by files, first match wins)
 0. `python3 -I -B tools/effort.py stage --plan` before anything else. Above `Session effort:` → ONE line (double-click START_PLAN.cmd again, or `/reasoning <level>` then `Session effort: <level>`) and stop; none stated → say unknown, go on.

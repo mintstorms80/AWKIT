@@ -2352,10 +2352,87 @@ def section_audit_rerun(work):
     check("a1 audit --check (S-08): after the worker's `audit T-050` (1 RE-AUDIT block) the re-run gives rc 0 `AUDIT PASS`, leaves AUDIT_LEDGER.md, .aw/ledger.json and audit-T-050.txt byte-identical and writes gate_output/audit-check-T-050.txt",
           rc0 == 0 and before[0].count(b"### RE-AUDIT ") == 1 and rc1 == 0 and out1.strip().splitlines()[-1:] == ["AUDIT PASS"]
           and [p.read_bytes() for p in keep] == before and (ap / "gate_output/audit-check-T-050.txt").is_file(), (out0, out1))
+    if (ap / "backups/task-start.d").is_dir(): (ap / "backups/task-start.d").rename(ap / "backups/task-start.d.off")  # S-35: a2 stays on the legacy path
     (ap / "AUDIT_LEDGER.md").write_bytes(before[0] + b"- AUD-99 | LOW | rogue line | OPEN\n")
     rc2, out2 = aw(A, "audit", "T-050", "--check", env={"OWNS": "src/a.py"})
     check("a2 audit --check (S-08): one more line after the RE-AUDIT block (`- AUD-99 | LOW | rogue line | OPEN`, no new heading) stays a write outside OWNS: rc 1, `AUDIT FAIL`, `OUT .hermes/plans/AUDIT_LEDGER.md`",
           rc2 == 1 and "AUDIT FAIL" in out2 and "OUT .hermes/plans/AUDIT_LEDGER.md" in out2, out2)
+    B = new_project(work, "auditskip")
+    aw(B, "gate", "baseline")
+    aw(B, "ratchet", "--raise", "3", "--i-am-architect")
+    put(B, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
+    put(B, ".gitignore", "backups/\nkit_stage/\nkept/\n")
+    aw(B, "integrity", "--write-baseline", "--i-am-architect")
+    aw(B, "start", "T-050")
+    for rel in ("src/a.py", "graphify-out/cache/x", "rtk/history.db", "kept/x"):
+        put(B, rel, "x = 1\n")
+    rc3, out3 = aw(B, "audit", "T-050", env={"OWNS": "src/a.py"})
+    outs = [ln.split(None, 1)[1] for ln in out3.splitlines() if ln.startswith("    OUT ")]
+    check("a3 audit (S-34, 2.9.5): the root tool caches graphify-out/ and rtk/ leave the OWNS fingerprint; a git-ignored kept/x stays OUT: rc 1, the only OUT line is `kept/x`",
+          rc3 == 1 and outs == ["kept/x"], out3)
+    O = {"OWNS": "src/a.py"}; rogue = b"- AUD-99 | LOW | rogue line | OPEN\n"
+    def proj(name):
+        P = new_project(work, name); aw(P, "gate", "baseline"); aw(P, "ratchet", "--raise", "3", "--i-am-architect")
+        put(P, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE); aw(P, "integrity", "--write-baseline", "--i-am-architect")
+        aw(P, "start", "T-050"); put(P, "src/a.py", "x = 1\n"); return P
+    def add(p, b):
+        p.write_bytes((p.read_bytes() if p.is_file() else b"") + b)
+    C = proj("auditwin4"); aw(C, "audit", "T-050", env=O); aw(C, "start", "T-051"); put(C, "src/b.py", "x = 2\n")
+    aw(C, "audit", "T-051", env={"OWNS": "src/b.py"}); rc4, out4 = aw(C, "audit", "T-050", "--check", env=O)
+    check("a4 audit --check (S-35, 2.9.5): after a 2-card queue (T-050, then T-051) the re-run of T-050 judges its own window: no `task-start mismatch`, rc 0, `AUDIT PASS`",
+          rc4 == 0 and "task-start mismatch" not in out4 and out4.strip().splitlines()[-1:] == ["AUDIT PASS"], out4)
+    D = proj("auditwin5"); aw(D, "audit", "T-050", env=O); add(D / ".hermes/plans/AUDIT_LEDGER.md", rogue)
+    rc5, out5 = aw(D, "audit", "T-050", "--check", env=O)
+    check("a5 audit --check (S-35, 2.9.5): a ledger line appended after `audit T-050` is shown, never judged: `POST .hermes/plans/AUDIT_LEDGER.md`, rc 0, `AUDIT PASS`",
+          rc5 == 0 and "    POST .hermes/plans/AUDIT_LEDGER.md" in out5 and out5.strip().splitlines()[-1:] == ["AUDIT PASS"], out5)
+    E = proj("auditwin6"); dp = E / ".hermes/plans/DECISIONS.md"; add(dp, b"- D-99 inside the window\n")
+    aw(E, "audit", "T-050", env=O); add(dp, b"- D-99 after the window\n"); rc6, out6 = aw(E, "audit", "T-050", "--check", env=O)
+    check("a6 audit --check (S-35, 2.9.5): DECISIONS.md written inside the window and again after it: `OUT .hermes/plans/DECISIONS.md` and `POST .hermes/plans/DECISIONS.md`, rc 1, `AUDIT FAIL`",
+          rc6 == 1 and "    OUT .hermes/plans/DECISIONS.md" in out6 and "    POST .hermes/plans/DECISIONS.md" in out6 and "AUDIT FAIL" in out6, out6)
+    F = proj("auditwin7"); aw(F, "audit", "T-050", env=O); aw(F, "start", "T-050"); put(F, "src/c.py", "x = 3\n")
+    rc7, out7 = aw(F, "audit", "T-050", "--check", env=O)
+    check("a7 audit --check (S-35, 2.9.5): a restart of T-050 drops its old end record, so a write outside OWNS after the restart is judged: `OUT src/c.py`, rc 1, `AUDIT FAIL`",
+          rc7 == 1 and "    OUT src/c.py" in out7 and "AUDIT FAIL" in out7, out7)
+    G = proj("auditwin8"); aw(G, "audit", "T-050", env=O); aw(G, "audit", "T-050", env=O); add(G / ".hermes/plans/AUDIT_LEDGER.md", rogue)
+    rc8, out8 = aw(G, "audit", "T-050", "--check", env=O)
+    check("a8 audit --check (S-35, 2.9.5): two non-check audits of T-050, then a rogue ledger line: only [s0, s1) is read, so no OUT line, `POST .hermes/plans/AUDIT_LEDGER.md`, rc 0, `AUDIT PASS`",
+          rc8 == 0 and "    OUT " not in out8 and "    POST .hermes/plans/AUDIT_LEDGER.md" in out8 and out8.strip().splitlines()[-1:] == ["AUDIT PASS"], out8)
+    H = new_project(work, "auditwin9"); aw(H, "gate", "baseline"); aw(H, "ratchet", "--raise", "3", "--i-am-architect")
+    put(H, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE); aw(H, "integrity", "--write-baseline", "--i-am-architect")
+    _, st9 = aw(H, "start", "T-050"); put(H, "src/a.py", "x = 1\n"); aw(H, "audit", "T-050", env=O); rc9, out9 = aw(H, "audit", "T-050", env=O)
+    check("a9 audit (S-36, 2.9.5): a second non-check `audit T-050` passes on the first one's RE-AUDIT block: rc 0, `AUDIT PASS`; `start` prints `OWNS='src/a.py' bash tools/re_audit.sh T-050`",
+          rc9 == 0 and out9.strip().splitlines()[-1:] == ["AUDIT PASS"] and "OWNS='src/a.py' bash tools/re_audit.sh T-050" in st9, (st9, out9))
+    J = proj("auditwin10"); aw(J, "audit", "T-051", env=O); rc10, out10 = aw(J, "audit", "T-050", env=O); rc11, out11 = aw(J, "audit", "T-050", "--check", env=O)
+    check("a10 audit (S-36, 2.9.5): a RE-AUDIT block of T-051 inside T-050's window stays a write outside OWNS: `audit T-050` and `audit T-050 --check` both print `OUT .hermes/plans/AUDIT_LEDGER.md`, rc 1",
+          rc10 == 1 and rc11 == 1 and "    OUT .hermes/plans/AUDIT_LEDGER.md" in out10 and "    OUT .hermes/plans/AUDIT_LEDGER.md" in out11, (out10, out11))
+
+
+def section_engine(work):
+    """S-14 (2.9.5): the card grammar lives in payload/tools/cardlint.py; aw.py keeps card-lint as a thin wrapper; upgrades carry the new file."""
+    eng = (KIT / "payload/tools/aw.py").read_text(encoding="utf-8")
+    check("e1 engine diet (S-14): payload/tools/aw.py has <= 1040 lines and no `def lint_card` (ENGINE_BUDGET 1270 stays)",
+          len(eng.splitlines()) <= 1040 and "def lint_card" not in eng, len(eng.splitlines()))
+    rc, out = sh([sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import cardlint; print('aw' in sys.modules, len(cardlint.FAMILY) > 0)",
+                  KIT / "payload/tools"], cwd=work)
+    check("e2 engine diet (S-14): payload/tools/cardlint.py imports alone (no `aw` module loaded) and carries the FAMILY rule table",
+          rc == 0 and out.split()[:2] == ["False", "True"], out[-300:])
+    rc, out = sh([sys.executable, "-I", "-B", "-c", "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import init_project as ip; "
+                  "print([p.name for p in sorted(pathlib.Path(sys.argv[1], 'payload/tools').iterdir()) if p.suffix in ('.py', '.sh') and not ip.is_engine('tools/' + p.name)])",
+                  KIT], cwd=work)
+    check("e3 engine diet (S-14): every payload/tools/*.py and *.sh is an ENGINE_GLOBS file of init_project.py, so upgrade_project.py adds it",
+          rc == 0 and out.strip().splitlines()[-1:] == ["[]"], out[-300:])
+    E = new_project(work, "effplan"); ev = (E / "tools/kit.env").read_text(encoding="utf-8")
+    ev = re.sub(r"(?m)^EFFORT_PLAN=.*$", "EFFORT_PLAN=ultra", re.sub(r"(?m)^EFFORT_HARD=.*$", "EFFORT_HARD=high", ev)); (E / "tools/kit.env").write_text(ev, encoding="utf-8", newline="")
+    rc, out = sh([sys.executable, "-I", "-B", "tools/effort.py", "stage", "--plan"], cwd=E)
+    check("e4 strategist level (S-37, D-39): kit.env EFFORT_HARD=high + EFFORT_PLAN=ultra => `effort.py stage --plan` prints `EFFORT ultra` (the plan's ONE level, also above EFFORT_HARD)",
+          rc == 0 and out.split()[:2] == ["EFFORT", "ultra"], out[-300:])
+    import ast
+    sp = [n.value.value for n in ast.parse((KIT / "setup_project.py").read_text(encoding="utf-8")).body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "START_PLAN_PROMPT_TEXT"]
+    check("e5 strategist prompt (S-37, D-39): setup_project.py START_PLAN_PROMPT_TEXT is one literal and names no `claude-fable-5-2`",
+          len(sp) == 1 and "claude-fable-5-2" not in sp[0], [x[:200] for x in sp])
+    lt = [(KIT / f).read_bytes() for f in ("start_plan.cmd", "start_architect.cmd", "start_worker.cmd")]
+    check("e6 launchers (S-38, D-38): in start_plan.cmd, start_architect.cmd and start_worker.cmd the line after `setlocal` is `set MSYS=noglob`, all LF",
+          all(b"\nsetlocal\nset MSYS=noglob\n" in b"\n" + t and b"\r" not in t for t in lt), [t[:120] for t in lt])
 
 
 def main() -> int:
@@ -2845,7 +2922,7 @@ def main() -> int:
     _rf = re.compile(r"\b(curl|wget|Invoke-WebRequest|urllib\.request|socket\.connect)\b|b64decode|atob\(|\b(eval|exec)\(|~/\.(ssh|aws)|\.ssh/|id_rsa|\.aws/credentials|\bsudo\b|https?://\d+\.\d+\.\d+\.\d+")
     _hits, _scanned = [], 0
     for _pp in sorted((Path(__file__).parent / "payload").rglob("*")):
-        if _pp.is_file() and _pp.as_posix().split("payload/")[-1] != "tools/aw.py":  # aw.py only DEFINES such patterns as detection rules
+        if _pp.is_file() and _pp.as_posix().split("payload/")[-1] not in ("tools/aw.py", "tools/cardlint.py"):  # both only DEFINE such patterns as detection rules
             _scanned += 1
             for _i, _ln in enumerate(_pp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 if _rf.search(_ln):
@@ -3383,6 +3460,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_lint_git(work)
     section_ids(work)
     section_audit_rerun(work)
+    section_engine(work)
     section_lint(work)
 
     # ---- every pristine check must still exist (allowing a documented rename)

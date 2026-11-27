@@ -5,3 +5,7 @@
 *.png binary
 *.jpg binary
 *.pdf binary
+# These three launchers are LF (selftest e6, S-38/S-62).
+start_plan.cmd text eol=lf
+start_architect.cmd text eol=lf
+start_worker.cmd text eol=lf

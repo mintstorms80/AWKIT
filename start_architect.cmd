@@ -4,6 +4,7 @@ rem Profile and model for one run: set AW_ARCH_PROFILE=...  AW_ARCH_MODEL=...  A
 rem Effort: tools\effort.py stage picks the level (ultra for plan and cards, a FAIL, a SPEC card, else medium). Override: set AW_ARCH_EFFORT=ultra (or medium, high)
 rem A project without tools\effort.py keeps the profile's own level.
 setlocal
+set MSYS=noglob
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist tools\aw.py (echo Run awkit\new_project.cmd first. & pause & exit /b 1)

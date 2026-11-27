@@ -80,8 +80,8 @@ def main(av):
     lo, hi, wk, note = levels(); cmd, arg = (pos + ["", ""])[:2]
     def say(level, who, rule, why): print(level if only else f"EFFORT {level} {who} {rule} {why}{note}"); return 0
     if cmd == "stage":
-        r = judge_stage(lo, hi); pl = plan_level()  # --plan (START_PLAN.cmd, the strategist): kit.env EFFORT_PLAN replaces HARD, never raises it
-        return say(pl if "--plan" in av and pl and r[0] == hi and LEVELS.index(pl) < LEVELS.index(hi) else r[0], "architect", r[1], r[2])
+        r = judge_stage(lo, hi); pl = plan_level() if "--plan" in av else ""  # --plan (START_PLAN.cmd, the strategist): kit.env EFFORT_PLAN, when set, is the plan's ONE level, also above HARD
+        return say(pl or r[0], "architect", r[1], r[2] + (f" -> plan level kit.env EFFORT_PLAN={pl}" if pl else ""))
     if cmd == "card" and arg: return say(*(lambda r: (r[0], "worker", r[1], r[2]))(judge_card(arg, lo, hi, wk)))
     if cmd in ("queue", "block"):
         q = Path(arg) if arg else newest_queue(); t = rd(q) if q else ""
