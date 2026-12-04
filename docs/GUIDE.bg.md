@@ -196,7 +196,7 @@ python3 -I -B tools/aw.py answer Q-001 "отговорът, едно изреч�
 |---|---|---|
 | `bash tools/gate.sh baseline` | архитект | наборът върви; печата `GATE OK count=N min=M` |
 | `bash tools/gate.sh T-003` | работник, архитект | наборът след карта; доказателството е в `gate_output/T-003.txt` |
-| `OWNS='a/*,b.py' bash tools/re_audit.sh T-003` | работник, ПОСЛЕДНА стъпка; архитект | порта + integrity + тайни + OWNS + състояние + блок в ledger; последен ред `AUDIT PASS` |
+| `timeout --signal=KILL 120 env OWNS='a/*,b.py' bash tools/re_audit.sh T-003` | работник, ПОСЛЕДНА стъпка; архитект | порта + integrity + тайни + OWNS + състояние + блок в ledger; последен ред `AUDIT PASS` |
 | `python3 -I -B tools/aw.py doctor` | всеки | средата изобщо може да пусне комплекта |
 | `python3 -I -B tools/aw.py report` | всеки | пише `REPORT_latest.md`; нищо друго |
 | `python3 -I -B tools/aw.py integrity` | всеки | замразените файлове са същите, метриките под тавана си |

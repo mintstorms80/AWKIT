@@ -3,7 +3,6 @@ rem Double-click in the PROJECT folder: starts the Hermes architect profile in P
 rem Profile for one run: set AW_ARCH_PROFILE=... (default: architect, as START_ARCHITECT.cmd).
 rem Model: tools\kit.env MODEL_PLAN (default when empty: AW_ARCH_MODEL or claude-sonnet-5-5; override: set AW_PLAN_MODEL=...).
 setlocal
-set MSYS=noglob
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist tools\aw.py (

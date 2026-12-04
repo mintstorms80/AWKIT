@@ -366,18 +366,18 @@ After this card `src/a.py` exists, proven by `GATE OK count=3 min=3`.
 ## PRE-FLIGHT
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-T-050` | `GATE OK count=3 min=3` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=0 metrics=0` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-050` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=0 metrics=0` |
 
 ## BACKUP
-`python3 -I -B tools/aw.py start T-050`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-050`
 NEW: src/a.py
 
 ## STEPS
 | # | Action | Expected |
 |---|---|---|
 | 1 | write `src/a.py` (block below) | `file exists` |
-| 2 | `python3 -c "print(1)" | tail -1` | `1` |
+| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `1` |
 
 ```bash
 cat > src/a.py <<'EOF'
@@ -392,8 +392,8 @@ n/a - characterization: the check must pass on the first run
 CHAIN: ran=3 +0 -> ran=3 (MEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh T-050` | `GATE OK count=3 min=3` |
-| 2 | `OWNS='src/a.py' bash tools/re_audit.sh T-050` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-050` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 120 env OWNS='src/a.py' bash tools/re_audit.sh T-050` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit
@@ -434,11 +434,11 @@ After this card the page matches the reference screenshot, proven by the executo
 ## PRE-FLIGHT
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-SPEC-050` | `GATE OK count=3 min=3` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=0 metrics=0` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-SPEC-050` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=0 metrics=0` |
 
 ## BACKUP
-`python3 -I -B tools/aw.py start SPEC-050`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py start SPEC-050`
 NEW: none
 
 ## STEPS
@@ -573,6 +573,14 @@ def section_gaps(work: Path):
         check("doctor: a repository with user.name and user.email -> OK git-identity", "DOCTOR OK git-identity:" in out, out)
     else:
         skip("doctor: a repository with user.name and user.email -> OK git-identity", "no git on PATH")
+    # S-61 (AUD-84): doctor names the quote break (WARN only) and prints OK when bash -c keeps its quotes
+    rc, out = aw(G, "doctor", env={**os.environ, "MSYS": "noglob"})
+    check("doctor: MSYS=noglob in the environment -> WARN transport naming MSYS=noglob and AUD-81", "DOCTOR WARN transport: MSYS=noglob" in out and "AUD-81" in out, out)
+    rc, out = aw(G, "doctor", env={k: v for k, v in os.environ.items() if k != "MSYS"})
+    if "DOCTOR OK bash:" in out:
+        check("doctor: without MSYS and with a bash that keeps double quotes -> OK transport", "DOCTOR OK transport:" in out, out)
+    else:
+        skip("doctor: without MSYS and with a bash that keeps double quotes -> OK transport", "no bash found by doctor")
 
     # ---- audit: stale WORKLOG, the card's closed OWNS list, a ledger row edited in place
     A = new_project(work, "gapaudit")
@@ -638,7 +646,7 @@ def section_gaps(work: Path):
     for name, text, flags, want_rc, must, must_not in (
         ("L40: the last GATE row does not expect AUDIT PASS", R.replace("re_audit.sh T-050` | `AUDIT PASS` |", "re_audit.sh T-050` | `ok 1` |"), (), 1,
          "LINT ERROR L40 line 43: the LAST GATE row must be", None),
-        ("L17: STEPS rows numbered 1, 3", R.replace("| 2 | `python3 -c", "| 3 | `python3 -c"), (), 1, "table row # '3' should be 2", None),
+        ("L17: STEPS rows numbered 1, 3", R.replace("| 2 | `timeout --signal=KILL 30 python3 -c", "| 3 | `timeout --signal=KILL 30 python3 -c"), (), 1, "table row # '3' should be 2", None),
         ("L19: CHAIN says MEASURED, the DRY-RUN PROOF shows no count", noproof, (), 1, "LINT ERROR L19", None),
         ("L19 stays silent when the same card says UNMEASURED", noproof.replace("(MEASURED)", "(UNMEASURED)"), (), None, "CARD-LINT", " L19 "),
         ("L02: a two-letter title", R.replace("# T-050 - probe", "# T-050 - ab"), (), 1, "LINT ERROR L02 line 1: title too short", None),
@@ -647,7 +655,7 @@ def section_gaps(work: Path):
         ("L01: a BOM", b"\xef\xbb\xbf" + R.encode("utf-8"), (), 1, "LINT ERROR L01 line 1: BOM at byte 0", None),
         ("L16: AFTER raises the floor to another number (WARN; --strict fails on it)",
          R.replace("Architect: re-baseline? no.", "Architect: ratchet --raise 9 after this card."), ("--strict",), 1, "LINT WARN L16 line 58: AFTER raises the floor", None),
-        ("L40: no OWNS= on the re_audit row (WARN)", R.replace("OWNS='src/a.py' bash tools/re_audit.sh", "bash tools/re_audit.sh"), (), 0,
+        ("L40: no OWNS= on the re_audit row (WARN)", R.replace("env OWNS='src/a.py' bash tools/re_audit.sh", "bash tools/re_audit.sh"), (), 0,
          "LINT WARN L40 line 43: no OWNS='...' on the re_audit row", None),
     ):
         rc, out = lint(text, *flags)
@@ -920,7 +928,7 @@ def section_gaps3(work: Path):
         ("the same command in a shell block of GOAL (not a command section) is not a command",
          "## OWNS\n", "```bash\n" + P2 + "\n```\n\n## OWNS\n", 0, OK, " L12 "),
         ("L15 names the PRE-FLIGHT count, not the floor",
-         "| `GATE OK count=3 min=3` |\n| 2 | `python3 -I -B tools/aw.py integrity`", "| `GATE OK count=4 min=3` |\n| 2 | `python3 -I -B tools/aw.py integrity`",
+         "| `GATE OK count=3 min=3` |\n| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity`", "| `GATE OK count=4 min=3` |\n| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity`",
          1, "PRE-FLIGHT count=4 != CHAIN ran=3", None),
     )
     for name, old, new, want_rc, must, must_not in rows:
@@ -1700,7 +1708,7 @@ def section_gaps5(work: Path):
 
     aw(G, "ratchet", "--raise", "3", "--i-am-architect")
     R = LINT_CARD_ROTE.replace("T-050", "T-099")
-    ROW2 = '| 2 | `python3 -c "print(1)" | tail -1` | `1` |'
+    ROW2 = '| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `1` |'
     BLK = "```bash\ncat > src/a.py <<'EOF'\nx = 1\nEOF\n```\n"
     DRY = "## DRY-RUN PROOF\n```bash\n$ bash tools/gate.sh pre-T-099\nGATE OK count=3 min=3\n$ python3 -I -B tools/aw.py integrity\nINTEGRITY OK frozen=0 metrics=0 (core=32)\n```\n"
 
@@ -1818,7 +1826,7 @@ def section_gaps5(work: Path):
           and "Traceback" not in oq1 + oq2 + oq3, (oq1, oq2, oq3))
 
     # ---- C4-08: a number in prose is allowed only in the proof text (kills S70)
-    num = R.replace(ROW2, '| 2 | `python3 -c "print(1)" | tail -1` | `12345 items` |')
+    num = R.replace(ROW2, '| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `12345 items` |')
     proved = num.replace("GATE OK count=3 min=3\n", "GATE OK count=3 min=3\nseen count=12345\n")
     rn, on = lint(num)
     rn2, on2 = lint(proved)
@@ -1991,6 +1999,13 @@ def section_shape(work):
     left = [rel for p, rel in kit_files(KIT) if rel.startswith(("payload/", "profiles/")) and p.suffix in (".md", ".py", ".env", ".txt")
             and old.search(p.read_text(encoding="utf-8", errors="replace"))]
     check("reply shape: the old one-question rule is in no file of payload/ or profiles/", not left, left)
+    tpl = (KIT / "payload/.hermes/plans/TASK_CARD.template.md").read_text(encoding="utf-8")  # S-43
+    rows = [l for l in tpl.splitlines() if re.match(r"\| \d+ \| (?:RED: |GREEN: )?`", l)]
+    bad = [l[:60] for l in rows if not re.match(r"\| \d+ \| (?:RED: |GREEN: )?`timeout --signal=KILL \S+ (?![A-Za-z_]\w*=)[A-Za-z<]", l)]
+    sec = re.search(r"\n## BACKUP\n(.*?)\n## ", tpl, re.S)  # S-56
+    bk = [l for l in sec.group(1).splitlines() if l.startswith("`")] if sec else []
+    bkbad = [l[:60] for l in bk if not re.match(r"`timeout --signal=KILL \d+ (?![A-Za-z_]\w*=)[A-Za-z]", l)]
+    check("card template (S-43, S-56): all 8 command rows and both BACKUP lines start with `timeout --signal=KILL <sec> <command>`", len(rows) == 8 and not bad and len(bk) == 2 and not bkbad, (len(rows), bad, bk, bkbad))
 
 
 def section_upgrade(work):
@@ -2301,7 +2316,7 @@ def section_lint_git(work):
     """K-01 (2.9.3): card-lint L33 sees `git` with option prefixes before clone / fetch / pull."""
     G = new_project(work, "lintgit")
     R = LINT_CARD_ROTE.replace("T-050", "T-099")
-    ROW2 = '| 2 | `python3 -c "print(1)" | tail -1` | `1` |'
+    ROW2 = '| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `1` |'
     (G / ".hermes/plans/cards").mkdir(parents=True, exist_ok=True)
 
     def l33(cmd):
@@ -2389,10 +2404,11 @@ def section_audit_rerun(work):
     aw(E, "audit", "T-050", env=O); add(dp, b"- D-99 after the window\n"); rc6, out6 = aw(E, "audit", "T-050", "--check", env=O)
     check("a6 audit --check (S-35, 2.9.5): DECISIONS.md written inside the window and again after it: `OUT .hermes/plans/DECISIONS.md` and `POST .hermes/plans/DECISIONS.md`, rc 1, `AUDIT FAIL`",
           rc6 == 1 and "    OUT .hermes/plans/DECISIONS.md" in out6 and "    POST .hermes/plans/DECISIONS.md" in out6 and "AUDIT FAIL" in out6, out6)
-    F = proj("auditwin7"); aw(F, "audit", "T-050", env=O); aw(F, "start", "T-050"); put(F, "src/c.py", "x = 3\n")
+    F = proj("auditwin7"); aw(F, "audit", "T-050", env=O); _rc7s, out7s = aw(F, "start", "T-050"); put(F, "src/c.py", "x = 3\n")
     rc7, out7 = aw(F, "audit", "T-050", "--check", env=O)
-    check("a7 audit --check (S-35, 2.9.5): a restart of T-050 drops its old end record, so a write outside OWNS after the restart is judged: `OUT src/c.py`, rc 1, `AUDIT FAIL`",
-          rc7 == 1 and "    OUT src/c.py" in out7 and "AUDIT FAIL" in out7, out7)
+    check("a7 audit --check (S-41, S-55): a restart without --fresh keeps the first start but reopens the window (end record emptied): the post-restart write is OUT src/c.py (not POST), rc 1, `AUDIT FAIL`",
+          rc7 == 1 and "RESTART T-050 (the first start stands; use --fresh to re-baseline)" in out7s
+          and "    OUT src/c.py" in out7 and "    POST src/c.py" not in out7 and "AUDIT FAIL" in out7, (out7s, out7))
     G = proj("auditwin8"); aw(G, "audit", "T-050", env=O); aw(G, "audit", "T-050", env=O); add(G / ".hermes/plans/AUDIT_LEDGER.md", rogue)
     rc8, out8 = aw(G, "audit", "T-050", "--check", env=O)
     check("a8 audit --check (S-35, 2.9.5): two non-check audits of T-050, then a rogue ledger line: only [s0, s1) is read, so no OUT line, `POST .hermes/plans/AUDIT_LEDGER.md`, rc 0, `AUDIT PASS`",
@@ -2405,6 +2421,127 @@ def section_audit_rerun(work):
     J = proj("auditwin10"); aw(J, "audit", "T-051", env=O); rc10, out10 = aw(J, "audit", "T-050", env=O); rc11, out11 = aw(J, "audit", "T-050", "--check", env=O)
     check("a10 audit (S-36, 2.9.5): a RE-AUDIT block of T-051 inside T-050's window stays a write outside OWNS: `audit T-050` and `audit T-050 --check` both print `OUT .hermes/plans/AUDIT_LEDGER.md`, rc 1",
           rc10 == 1 and rc11 == 1 and "    OUT .hermes/plans/AUDIT_LEDGER.md" in out10 and "    OUT .hermes/plans/AUDIT_LEDGER.md" in out11, (out10, out11))
+
+    K = proj("auditprov11")
+    aw(K, "start", "T-049"); rcK0, outK0 = aw(K, "audit", "T-049", env={"OWNS": "src/a.py"})
+    aw(K, "start", "T-050"); put(K, "src/a.py", "x = 1\n")
+    L11 = K / ".hermes/plans/AUDIT_LEDGER.md"; raw11 = L11.read_bytes(); i11 = raw11.find(b"ledger")
+    assert i11 >= 0
+    L11.write_bytes(raw11[:i11] + b"LEDGER" + raw11[i11 + 6:])
+    add(L11, b"\n### RE-AUDIT 2026-11-27T09:00:00+0200 after T-050\n- GATE OK count=3 min=3\n- INTEGRITY OK frozen=0 metrics=0 core=20\n- secrets=OK owns=ok (1 changed, 0 deleted, all in OWNS) state=OK\n- verdict=PASS\n")
+    rcKc, outKc = aw(K, "audit", "T-050", env=O); rcKk, outKk = aw(K, "audit", "T-050", "--check", env=O)
+    check("a11 ledger provenance (S-40): a same-length rewrite before the closing audit makes that audit AND the acceptor --check fail with OUT AUDIT_LEDGER.md (2.9.5 --check passed it)",
+          rcK0 == 0 and rcKc == 1 and rcKk == 1 and "    OUT .hermes/plans/AUDIT_LEDGER.md" in outKk, (outKc, outKk))
+    F = proj("auditprov12"); L12 = F / ".hermes/plans/AUDIT_LEDGER.md"
+    forged = b"\n### RE-AUDIT 2026-11-27T09:00:00+0200 after T-050\n- GATE OK count=3 min=3\n- INTEGRITY OK frozen=0 metrics=0 core=20\n- secrets=OK owns=ok (1 changed, 0 deleted, all in OWNS) state=OK\n- verdict=PASS\n"
+    add(L12, forged)
+    rcF1, outF1 = aw(F, "audit", "T-050", env=O); rcF2, outF2 = aw(F, "audit", "T-050", env=O); rcFk, outFk = aw(F, "audit", "T-050", "--check", env=O)
+    check("a12 ledger provenance (S-40): a foreign RE-AUDIT-shaped append is never blessed: closing, second non-check and --check all FAIL with OUT AUDIT_LEDGER.md (2.9.5's second audit and --check passed)",
+          rcF1 == 1 and rcF2 == 1 and rcFk == 1 and all("    OUT .hermes/plans/AUDIT_LEDGER.md" in x for x in (outF1, outF2, outFk)), (outF1, outF2, outFk))
+    L = proj("auditprov13"); aw(L, "audit", "T-050", env=O); aw(L, "start", "T-051"); put(L, "src/b.py", "x = 2\n")
+    aw(L, "audit", "T-051", env={"OWNS": "src/b.py"}); rcL, outL = aw(L, "audit", "T-050", "--check", env=O)
+    import json as _json
+    blocks13 = _json.loads((L / ".aw/ledger.json").read_text(encoding="utf-8")).get("blocks", [])
+    check("a13 ledger provenance (S-40): a card's own recorded closing block plus a LATER card's recorded block leaves the first --check green, with POST ledger and both task records",
+          rcL == 0 and "    OUT " not in outL and "    POST .hermes/plans/AUDIT_LEDGER.md" in outL
+          and [b.get("task") for b in blocks13] == ["T-050", "T-051"] and all(b.get("off") >= 0 and b.get("len") > 0 and len(b.get("sha", "")) == 64 for b in blocks13), (outL, blocks13))
+    G = proj("auditprov14"); aw(G, "audit", "T-050", env=O)
+    st14p = G / ".aw/ledger.json"; st14 = _json.loads(st14p.read_text(encoding="utf-8")); st14.pop("blocks", None)
+    st14p.write_text(_json.dumps(st14, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    rcG, outG = aw(G, "audit", "T-050", env=O)
+    check("a14 legacy ledger anchor (S-40): a non-check audit with no blocks key uses the old shape check and prints `NOTE legacy ledger anchor: no block records; shape check only (AUD-63)`; a legitimate card stays green",
+          rcG == 0 and "NOTE legacy ledger anchor: no block records; shape check only (AUD-63)" in outG and "AUDIT PASS" in outG, (rcG, outG.splitlines()))
+
+    V = new_project(work, "auditlegacy15"); aw(V, "gate", "baseline"); aw(V, "ratchet", "--raise", "3", "--i-am-architect")
+    put(V, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
+    put(V, "graphify-out/cache/x", "x\n"); put(V, "rtk/history.db", "h\n")
+    aw(V, "integrity", "--write-baseline", "--i-am-architect"); aw(V, "start", "T-050")
+    for rec15 in (V / ".aw/task-start", V / ".hermes/plans/backups/task-start.d/T-050.json"):
+        d15 = json.loads(rec15.read_text(encoding="utf-8"))
+        for k15 in ("graphify-out/cache/x", "rtk/history.db"):
+            s15 = (V / k15).lstat(); d15["files"][k15] = [s15.st_size, s15.st_mtime_ns]  # what a <= 2.9.4 start recorded
+        rec15.write_text(json.dumps(d15, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    put(V, "src/a.py", "x = 1\n"); put(V, "tools/zz.py", "z = 1\n")
+    (V / ".hermes/plans/backups/task-start.d").rename(V / ".hermes/plans/backups/task-start.d.off")
+    rcV, outV = aw(V, "audit", "T-050", "--check", env=O)
+    outsV = [ln.split(None, 1)[1] for ln in outV.splitlines() if ln.startswith("    OUT ")]
+    check("a15 legacy snapshot (S-41): old graphify-out/ and rtk/ keys (record written as by <= 2.9.4) are dropped before comparing; real OUT tools/zz.py remains visible and the cache files stay on disk",
+          rcV == 1 and outsV == ["tools/zz.py"] and (V / "graphify-out/cache/x").is_file() and (V / "rtk/history.db").is_file(), (outV, outsV))
+    W = proj("auditwindow16"); aw(W, "audit", "T-050", env=O); aw(W, "start", "T-051"); put(W, "src/b.py", "x = 2\n")
+    aw(W, "audit", "T-051", env={"OWNS": "src/b.py"})
+    end16 = W / ".hermes/plans/backups/task-start.d/T-050.end.json"; before16 = end16.read_bytes()
+    rcW, outW = aw(W, "audit", "T-050", env=O)
+    check("a16 window kept (S-41): a non-check audit of a non-active card leaves the older end record byte-identical and prints `NOTE window kept: .aw/task-start is T-051`",
+          end16.read_bytes() == before16 and "NOTE window kept: .aw/task-start is T-051" in outW, (end16.read_bytes() == before16, outW.splitlines()))
+    R = proj("auditrestart17"); put(R, "src/evil.py", "evil = 1\n")
+    _rcR, outR = aw(R, "start", "T-050"); rcR1, outR1 = aw(R, "audit", "T-050", env=O)
+    _rcRF, outRF0 = aw(R, "start", "T-050", "--fresh"); rcRF, outRF = aw(R, "audit", "T-050", env=O)
+    check("a17 restart baseline (S-41): without --fresh the first start stands and an earlier evil write stays OUT; with --fresh the new snapshot is accepted and the audit passes",
+          "RESTART T-050 (the first start stands; use --fresh to re-baseline)" in outR and rcR1 == 1 and "    OUT src/evil.py" in outR1
+          and "START T-050" in outRF0 and rcRF == 0 and "AUDIT PASS" in outRF, (outR, outR1, outRF0, outRF))
+    X = proj("auditcard18"); cp18 = X / ".hermes/plans/cards/T-050.md"; cp18.write_bytes(cp18.read_bytes() + b"\n<!-- deliberate card edit -->\n")
+    rcX, outX = aw(X, "audit", "T-050", "--check", env=O)
+    check("a18 card provenance (S-41): editing the card after start prints `CARD-CHANGED <path>` and fails, naming --fresh for a deliberate re-baseline",
+          rcX == 1 and "CARD-CHANGED" in outX and "--fresh" in outX and "AUDIT FAIL" in outX, outX)
+
+    J = new_project(work, "auditmtime19"); aw(J, "gate", "baseline"); aw(J, "ratchet", "--raise", "3", "--i-am-architect")
+    rp19 = J / ".aw/ratchet.json"; before19 = rp19.stat().st_mtime_ns
+    aw(J, "ratchet"); after19 = rp19.stat().st_mtime_ns
+    check("a19 read-only jload (S-42a): `aw.py ratchet` leaves ratchet.json mtime_ns byte-for-byte unchanged (2.9.5's _fresh os.utime moved it)",
+          before19 == after19, (before19, after19))
+    P = proj("auditpost20"); aw(P, "audit", "T-050", env=O); add(P / ".hermes/plans/DECISIONS.md", b"- D-99 after the window\n")
+    rcP, outP = aw(P, "audit", "T-050", "--check", env=O)
+    post20 = [ln for ln in outP.splitlines() if ln.startswith("    POST ")]
+    self_noise = (".aw/baseline.json", ".aw/ratchet.json", ".hermes/plans/AUDIT_LEDGER.md",
+                  ".hermes/plans/gate_output/audit-T-050.txt", ".hermes/plans/gate_output/audit-check-T-050.txt")
+    check("a20 POST signal (S-42a): the five self-inflicted POST paths are filtered; a real post-window DECISIONS.md remains and --check passes",
+          rcP == 0 and post20 == ["    POST .hermes/plans/DECISIONS.md"] and not any(any(n in ln for n in self_noise) for ln in post20), (outP, post20))
+
+    E = new_project(work, "effortparse21"); kp21 = E / "tools/kit.env"; base21 = kp21.read_text(encoding="utf-8")
+    def eff21(text):
+        kp21.write_text(text, encoding="utf-8", newline="")
+        return sh([sys.executable, "-I", "-B", "tools/effort.py", "stage", "--plan", "--level"], cwd=E)
+    rcU, outU = eff21(re.sub(r"(?m)^EFFORT_PLAN=.*$", "EFFORT_PLAN=ultra", base21))
+    rcBad, outBad = eff21(re.sub(r"(?m)^EFFORT_PLAN=.*$", "EFFORT_PLAN=Ultra", base21))
+    rcSpace, outSpace = eff21(re.sub(r"(?m)^EFFORT_PLAN=.*$", "EFFORT_PLAN = ultra", base21))
+    rcLast, outLast = eff21(base21 + "\nEFFORT_PLAN=ultra\n")
+    note21 = "[kit.env EFFORT_PLAN=Ultra ignored: levels are low|medium|high|ultra]"
+    check("a21 EFFORT_PLAN parser (S-42b): lowercase ultra prints ultra; spaces around the key and a later duplicate use the same last-wins parser; invalid `Ultra` falls back to medium AND prints the ignore note (stderr under --level)",
+          rcU == 0 and outU.strip() == "ultra" and rcSpace == 0 and outSpace.strip() == "ultra" and rcLast == 0 and outLast.strip() == "ultra"
+          and rcBad == 0 and "medium" in outBad and note21 in outBad, (outU, outBad, outSpace, outLast))
+    T = new_project(work, "lintties22"); put(T, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
+    code22 = r'''import sys, json
+sys.path.insert(0, sys.argv[1])
+import cardlint as c
+c.FAMILY = [("L99", "W", "cmd", "RC", None, r"print", "zeta"), ("L99", "W", "cmd", "RC", None, r"print", "alpha")]
+rows = c.lint_card(__import__("pathlib").Path(sys.argv[2]), 0, [], {"proof": ""})
+print(json.dumps([x for x in rows if x[1] == "L99"]))
+'''
+    outs22 = [sh([sys.executable, "-I", "-B", "-c", code22, KIT / "payload/tools", T / ".hermes/plans/cards/T-050.md"], cwd=work)[1] for _ in range(8)]
+    import json as _json22
+    rows22 = [_json22.loads(x) for x in outs22]
+    check("a22 deterministic card-lint ties (S-42b): eight fresh interpreters print the same L99 fixture bytes, ordered by (line, rule, severity, message)",
+          len(set(outs22)) == 1 and [x[3] for x in rows22[0]] == ["alpha", "zeta"], outs22)
+    Q = new_project(work, "askhelp23"); qp23 = Q / ".hermes/plans/QUESTIONS.md"; before23 = qp23.read_bytes()
+    rcQ1, outQ1 = aw(Q, "ask", "--help"); rcQ2, outQ2 = aw(Q, "answer", "Q-001", "--help")
+    check("a23 help writes nothing (S-42b): `aw.py ask --help` and `aw.py answer Q-001 --help` print usage, exit 2 and leave QUESTIONS.md byte-identical",
+          rcQ1 == 2 and rcQ2 == 2 and "usage:" in outQ1 and "usage:" in outQ2 and qp23.read_bytes() == before23, (outQ1, outQ2))
+    Y = proj("auditlegacy24"); aw(Y, "audit", "T-050", env=O); aw(Y, "audit", "T-050", env=O)
+    yp24 = Y / ".aw/ledger.json"; st24 = _json.loads(yp24.read_text(encoding="utf-8")); st24.pop("blocks", None)
+    yp24.write_text(_json.dumps(st24, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")  # = a 2.9.5 state
+    put(Y, ".hermes/plans/cards/T-051.md", (Y / ".hermes/plans/cards/T-050.md").read_text(encoding="utf-8").replace("T-050", "T-051"))
+    aw(Y, "start", "T-051"); put(Y, "src/b.py", "x = 2\n"); aw(Y, "audit", "T-051", env={"OWNS": "src/b.py"})
+    rcY, outY = aw(Y, "audit", "T-050", "--check", env=O)
+    forged24 = b"\n### RE-AUDIT 2026-01-01T00:00:00+0000 after T-051\n- verdict=PASS\n"
+    add(Y / ".hermes/plans/AUDIT_LEDGER.md", forged24); aw(Y, "audit", "T-051", env={"OWNS": "src/b.py"})
+    rcY2, outY2 = aw(Y, "audit", "T-051", "--check", env={"OWNS": "src/b.py"})
+    check("a24 legacy window (S-55): after the first new append, `--check` of a card whose window holds its own 2.9.5-era RE-AUDIT blocks stays green with the legacy NOTE and no ledger OUT; a RE-AUDIT-shaped block forged after legacy_end inside a later window still fails",
+          rcY == 0 and "NOTE legacy ledger anchor: no block records; shape check only (AUD-63)" in outY and "    OUT .hermes/plans/AUDIT_LEDGER.md" not in outY
+          and rcY2 == 1 and "    OUT .hermes/plans/AUDIT_LEDGER.md" in outY2, (outY, outY2))
+    Z = proj("auditcard25"); put(Z, ".hermes/plans/cards/T-051.md", (Z / ".hermes/plans/cards/T-050.md").read_text(encoding="utf-8").replace("T-050", "T-051") + "\n<!-- another card -->\n")
+    aw(Z, "start", "T-051"); rcZ, outZ = aw(Z, "audit", "T-050", env=O)
+    check("a25 card record (S-55): a non-check `audit T-050` while .aw/task-start is T-051 prints the task-start NOTE and fails, but no `CARD-CHANGED` line for an untouched card",
+          "CARD-CHANGED" not in outZ and ".aw/task-start is 'T-051', not 'T-050'" in outZ and rcZ == 1, outZ)
 
 
 def section_engine(work):
@@ -2431,8 +2568,8 @@ def section_engine(work):
     check("e5 strategist prompt (S-37, D-39): setup_project.py START_PLAN_PROMPT_TEXT is one literal and names no `claude-fable-5-2`",
           len(sp) == 1 and "claude-fable-5-2" not in sp[0], [x[:200] for x in sp])
     lt = [(KIT / f).read_bytes() for f in ("start_plan.cmd", "start_architect.cmd", "start_worker.cmd")]
-    check("e6 launchers (S-38, D-38): in start_plan.cmd, start_architect.cmd and start_worker.cmd the line after `setlocal` is `set MSYS=noglob`, all LF",
-          all(b"\nsetlocal\nset MSYS=noglob\n" in b"\n" + t and b"\r" not in t for t in lt), [t[:120] for t in lt])
+    check("e6 launchers (S-62, AUD-81): none of start_plan.cmd, start_architect.cmd, start_worker.cmd contains `MSYS`, all LF",
+          all(b"MSYS" not in t and b"\r" not in t for t in lt), [t[:120] for t in lt])
 
 
 def main() -> int:
@@ -3046,11 +3183,11 @@ After this card `src/guard.py` exists and the suite proves it, by `bash tools/ga
 ## PRE-FLIGHT
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-T-020` | `GATE OK count=3 min=3` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `INTEGRITY OK` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-020` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK` |
 
 ## BACKUP
-`python3 -I -B tools/aw.py start T-020`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-020`
 NEW: src/guard.py
 
 ## STEPS
@@ -3065,8 +3202,8 @@ n/a - the file is new and has no prior behaviour to fail.
 CHAIN: ran=3 +0 -> ran=3 (MEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |
-| 2 | `OWNS='src/guard.py' bash tools/re_audit.sh T-020` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 120 env OWNS='src/guard.py' bash tools/re_audit.sh T-020` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit, no baseline or ratchet move
@@ -3123,6 +3260,18 @@ Architect: no re-baseline; ratchet rises once to the queue `final=`.
     (C / "T-042.md").write_text(good_card.replace("T-020", "T-042") + "\n## DRY-RUN PROOF\n```bash\necho recorded & pause\n```\n", encoding="utf-8", newline="")
     rc, out = aw(P, "card-lint", "T-042")
     check("card-lint L47 ignores a pasted DRY-RUN PROOF transcript", "L47" not in out, out)
+    # S-45 L48: a numbered command row without the LAW-3 prefix (mirrors .aw/checks.d/card_law3.py); `timeout ... env OWNS=` stays fit
+    (C / "T-046.md").write_text(good_card.replace("T-020", "T-046").replace("`timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity`", "`python3 -I -B tools/aw.py integrity`"), encoding="utf-8", newline="")
+    rc, out = aw(P, "card-lint", "T-046")
+    check("RED: card-lint L48 refuses a bare command row of a ROTE card, on the exact line", rc == 1 and "LINT ERROR L48 line " in out and out.count("L48") == 1 and "errors=1" in out, out)
+    (C / "T-046.md").write_text(good_card.replace("T-020", "T-046"), encoding="utf-8", newline="")
+    rc, out = aw(P, "card-lint", "T-046")
+    check("card-lint L48 leaves prefixed rows, `timeout ... env OWNS=` and `write` rows alone", rc == 0 and "L48" not in out and "CARD-LINT OK errors=0" in out, out)
+    # S-63 (AUD-85): L48 also judges the backtick command lines of BACKUP; NEW: lines stay alone
+    (C / "T-046.md").write_text(good_card.replace("T-020", "T-046").replace("`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-046`", "`python3 -I -B tools/aw.py start T-046`"), encoding="utf-8", newline="")
+    rc, out = aw(P, "card-lint", "T-046")
+    check("RED: card-lint L48 refuses a bare BACKUP command line of a ROTE card, on the exact line", rc == 1 and "LINT ERROR L48 line " in out and out.count("L48") == 1 and "errors=1" in out, out)
+    (C / "T-046.md").write_text(good_card.replace("T-020", "T-046"), encoding="utf-8", newline="")
 
     # ---- queue-check
     (C / "T-028.md").write_text(good_card.replace("T-020", "T-028"), encoding="utf-8", newline="")
@@ -3312,7 +3461,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     def put(rel, text, mode="w"):
         with open(EFD / rel, mode, encoding="utf-8", newline="") as fh:
             fh.write(text)
-    ROTE_BIG_STEPS = LINT_CARD_ROTE.replace("| 2 | `python3 -c \"print(1)\" | tail -1` | `1` |\n", "".join(f"| {i} | `echo {i}` | `{i}` |\n" for i in range(2, 12)))
+    ROTE_BIG_STEPS = LINT_CARD_ROTE.replace("| 2 | `timeout --signal=KILL 30 python3 -c \"print(1)\" | tail -1` | `1` |\n", "".join(f"| {i} | `echo {i}` | `{i}` |\n" for i in range(2, 12)))
     ROTE_BIG_BYTES = LINT_CARD_ROTE.replace("x = 1\nEOF", "x = 1\n" * 700 + "EOF")
     ROTE_BIG_OWNS = LINT_CARD_ROTE.replace("- src/a.py\n", "- src/a.py\n- src/b.py\n- src/c.py\n- src/d.py\n- src/e.py\n")
     st = [eline("stage")]

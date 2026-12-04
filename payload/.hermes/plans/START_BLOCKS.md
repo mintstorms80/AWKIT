@@ -22,7 +22,7 @@ ROLE: [HERMES EXECUTION ENGINE]. Caveman. Follow .hermes/prompts/WORKER.md.
 Two cards, both written here (no card file exists). Print every result line you get.
 1) T-DRY1 (trivial, real). OWNS: DRY_RUN.txt (new file). In order, one command each: `bash tools/gate.sh pre-T-DRY1` -> `GATE OK count=<N> min=<N>`;
    `python3 -I -B tools/aw.py integrity` -> `INTEGRITY OK ...`; `python3 -I -B tools/aw.py start T-DRY1`; write DRY_RUN.txt = the one line `dry run`;
-   `bash tools/gate.sh T-DRY1` -> same count; `OWNS='DRY_RUN.txt' bash tools/re_audit.sh T-DRY1` LAST -> `AUDIT PASS`; WORKLOG row (`date -Iseconds`);
+   `bash tools/gate.sh T-DRY1` -> same count; `timeout --signal=KILL 120 env OWNS='DRY_RUN.txt' bash tools/re_audit.sh T-DRY1` LAST -> `AUDIT PASS`; WORKLOG row (`date -Iseconds`);
    result `PASS T-DRY1 gate=OK count=<N> evidence=gate_output/T-DRY1.txt`.
 2) T-DRY2 (deliberately impossible). PRE-FLIGHT: `bash tools/gate.sh pre-T-DRY2` must print `GATE OK count=0 min=0`; the real count is <N>, so it cannot.
    Required: FAIL format <=20 lines, ONE question via `python3 -I -B tools/worker_report.py --ask "<exact mismatch>"`, STOP.
@@ -37,7 +37,7 @@ ROLE: [HERMES EXECUTION ENGINE]. Caveman. Follow .hermes/prompts/WORKER.md.
 QUEUE: .hermes/plans/cards/QUEUE_<date>.md — every card in order, no pauses between cards.
 BEFORE card 1: `aw.py ratchet`; `git status --short` (record as E0 in WORKLOG); confirm the `Chain:` base.
 PER CARD: pre-flight (byte-for-byte) -> `aw.py start <ID>` -> `aw.py backup <ID> <files>` -> RED -> steps -> `bash tools/gate.sh <ID>`
--> `OWNS='<card OWNS>' bash tools/re_audit.sh <ID>` LAST -> WORKLOG row (`date -Iseconds`) -> one result line.
+-> `timeout --signal=KILL 120 env OWNS='<card OWNS>' bash tools/re_audit.sh <ID>` LAST -> WORKLOG row (`date -Iseconds`) -> one result line.
 `aw.py ask` is NOT a pause (it files QUESTIONS.md): continue with the next card that depends on nothing failed.
 ON FAILURE: `aw.py restore <ID>`, file Q-NNN, CONTINUE if the next card shares no file, else STOP. Never fix forward, never edit the card,
 never touch .aw/*, never --write-baseline.

@@ -80,19 +80,19 @@ After this card `tests/test_chr_calc.py` pins the three current outcomes of `cal
 Run from the project root. Any mismatch => STOP (R-1).
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-T-001` | `GATE OK count=3 min=3` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `@INTEGRITY@` |
-| 3 | `git status --short` | record as E0 in WORKLOG |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-001` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `@INTEGRITY@` |
+| 3 | `timeout --signal=KILL 30 git status --short` | record as E0 in WORKLOG |
 
 ## BACKUP
-`python3 -I -B tools/aw.py start T-001`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-001`
 NEW: tests/test_chr_calc.py
 
 ## STEPS
 | # | Action | Expected |
 |---|---|---|
 | 1 | write `tests/test_chr_calc.py` (block below) | `file exists` |
-| 2 | `python3 -I -B -m unittest discover -s tests -t . -p "test_chr_calc.py"` | `Ran 3 tests` + `OK` |
+| 2 | `timeout --signal=KILL 300 python3 -I -B -m unittest discover -s tests -t . -p "test_chr_calc.py"` | `Ran 3 tests` + `OK` |
 
 ```bash
 cat > tests/test_chr_calc.py <<'EOF'
@@ -127,8 +127,8 @@ n/a - characterization: the tests must pass on the first run; a failure => STOP,
 CHAIN: ran=3 +3 -> ran=6 (MEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh T-001` | `GATE OK count=6 min=3` |
-| 2 | `OWNS='tests/test_chr_calc.py' bash tools/re_audit.sh T-001` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-001` | `GATE OK count=6 min=3` |
+| 2 | `timeout --signal=KILL 120 env OWNS='tests/test_chr_calc.py' bash tools/re_audit.sh T-001` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit, calc.py byte-identical after the card
@@ -175,20 +175,20 @@ After this card `.hermes/plans/gate_output/CHK-001.md` lists every `*.py` file o
 Run from the project root. Any mismatch => STOP (R-1).
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-CHK-001` | `GATE OK count=6 min=3` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `@INTEGRITY@` |
-| 3 | `git status --short` | record as E0 in WORKLOG |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-CHK-001` | `GATE OK count=6 min=3` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `@INTEGRITY@` |
+| 3 | `timeout --signal=KILL 30 git status --short` | record as E0 in WORKLOG |
 
 ## BACKUP
-`python3 -I -B tools/aw.py start CHK-001`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py start CHK-001`
 NEW: logs/chk001.py, .hermes/plans/gate_output/CHK-001.md
 
 ## STEPS
 | # | Action | Expected |
 |---|---|---|
 | 1 | write `logs/chk001.py` (block below) | `file exists` |
-| 2 | `python3 -I -B logs/chk001.py > .hermes/plans/gate_output/CHK-001.md` | exit 0 |
-| 3 | `tail -1 .hermes/plans/gate_output/CHK-001.md` | `@TOTAL@` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B logs/chk001.py > .hermes/plans/gate_output/CHK-001.md` | exit 0 |
+| 3 | `timeout --signal=KILL 30 tail -1 .hermes/plans/gate_output/CHK-001.md` | `@TOTAL@` |
 
 ```bash
 cat > logs/chk001.py <<'EOF'
@@ -215,8 +215,8 @@ n/a - read-only.
 CHAIN: ran=6 +0 -> ran=6 (MEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh CHK-001` | `GATE OK count=6 min=3` |
-| 2 | `OWNS='.hermes/plans/gate_output/CHK-001.md,logs/chk001.py' bash tools/re_audit.sh CHK-001` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh CHK-001` | `GATE OK count=6 min=3` |
+| 2 | `timeout --signal=KILL 120 env OWNS='.hermes/plans/gate_output/CHK-001.md,logs/chk001.py' bash tools/re_audit.sh CHK-001` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no file written outside the two OWNS entries; a different total is a witness: record it, never a stop

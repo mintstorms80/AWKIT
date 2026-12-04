@@ -20,13 +20,13 @@ After this card `<OBSERVABLE FACT>` holds, proven by `<GATE LINE>`.
 Run from the project root. Any mismatch => STOP (R-1).
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-T-NNN` | `GATE OK count=<N> min=<N>` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=<N> metrics=<N>` |
-| 3 | `git status --short` | record as E0 in WORKLOG |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-NNN` | `GATE OK count=<N> min=<N>` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=<N> metrics=<N>` |
+| 3 | `timeout --signal=KILL 30 git status --short` | record as E0 in WORKLOG |
 
 ## BACKUP
-`python3 -I -B tools/aw.py start T-NNN`
-`python3 -I -B tools/aw.py backup T-NNN <FILE>`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-NNN`
+`timeout --signal=KILL 120 python3 -I -B tools/aw.py backup T-NNN <FILE>`
 NEW: <FILE|NONE>
 
 ## STEPS
@@ -34,10 +34,10 @@ One command or one patch per row. Heredoc payloads are fenced blocks below the t
 | # | Action | Expected |
 |---|---|---|
 | 1 | write `<FILE>` (block below) | `file exists` |
-| 2 | RED: `<TEST CMD>` | `<N> failed` |
+| 2 | RED: `timeout --signal=KILL <SEC> <TEST CMD>` | `<N> failed` |
 | 3 | write `.hermes/plans/gate_output/T-NNN.old.txt` and `.hermes/plans/gate_output/T-NNN.new.txt` (blocks below) | `file exists` |
-| 4 | `python3 -I -B tools/aw.py patch <FILE> .hermes/plans/gate_output/T-NNN.old.txt .hermes/plans/gate_output/T-NNN.new.txt` | `PATCH OK` |
-| 5 | `<TEST CMD>` | `<N> passed` |
+| 4 | `timeout --signal=KILL 60 python3 -I -B tools/aw.py patch <FILE> .hermes/plans/gate_output/T-NNN.old.txt .hermes/plans/gate_output/T-NNN.new.txt` | `PATCH OK` |
+| 5 | `timeout --signal=KILL <SEC> <TEST CMD>` | `<N> passed` |
 
 ```bash
 cat > <FILE> <<'EOF'
@@ -52,8 +52,8 @@ Step 2 must fail for the stated reason; paste the failing line into WORKLOG. (CE
 CHAIN: ran=<N> +<K> -> ran=<N+K> (MEASURED|UNMEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh T-NNN` | `GATE OK count=<N+K> min=<N>` |
-| 2 | `OWNS='<GLOBS>' bash tools/re_audit.sh T-NNN` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-NNN` | `GATE OK count=<N+K> min=<N>` |
+| 2 | `timeout --signal=KILL 120 env OWNS='<GLOBS>' bash tools/re_audit.sh T-NNN` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit, no baseline or ratchet move
@@ -65,7 +65,7 @@ Mismatch, file outside OWNS, gate below floor, secret-like text, ambiguity => RO
 `python3 -I -B tools/aw.py restore T-NNN` => `RESTORED <N> file(s) from backups/T-NNN/`. Files under NEW: are not removed: list each as `CREATED <path>` in WORKLOG.
 
 ## EVIDENCE
-gate_output/T-NNN.txt + WORKLOG entry (real `date -Iseconds`) + the one-line result.
+gate_output/T-NNN.txt + WORKLOG entry (real `date -Iseconds`) + the one-line result. The row transcript is `gate_output/T-NNN.run.txt`; `T-NNN.txt` belongs to gate.sh.
 
 ## AFTER
 Architect: re-baseline? yes|no (`integrity --write-baseline --i-am-architect --allow <PATHS>`). Ratchet is raised once, to the queue `final=`. Ledger row. METRICS row.

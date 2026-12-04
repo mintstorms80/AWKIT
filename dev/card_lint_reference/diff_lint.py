@@ -39,8 +39,9 @@ def engine(cid, text):
     rc, out = run([sys.executable, "-I", "-B", "tools/aw.py", "card-lint", cid], P)
     if "Traceback" in out:
         return None, [out.strip().splitlines()[-1][:120]]
-    fired = set(re.findall(r"LINT (?:ERROR|WARN) (L\d+)", out))
-    err = int(re.search(r"errors=(\d+)", out).group(1)) if re.search(r"errors=(\d+)", out) else -1
+    lines = [x for x in out.splitlines() if " L48 " not in x]  # L48 is engine-only (S-45): the reference fixtures stay bare
+    fired = set(re.findall(r"LINT (?:ERROR|WARN) (L\d+)", "\n".join(lines)))
+    err = sum(1 for x in lines if x.startswith("LINT ERROR ")) if "CARD-LINT" in out else -1
     return err, sorted(fired)
 
 

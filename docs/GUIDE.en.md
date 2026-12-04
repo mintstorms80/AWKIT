@@ -195,7 +195,7 @@ of `bash tools/gate.sh X` and `aw.py audit X` instead of `bash tools/re_audit.sh
 |---|---|---|
 | `bash tools/gate.sh baseline` | architect | the suite runs; prints `GATE OK count=N min=M` |
 | `bash tools/gate.sh T-003` | worker, architect | the suite after a card; evidence in `gate_output/T-003.txt` |
-| `OWNS='a/*,b.py' bash tools/re_audit.sh T-003` | worker, LAST step; architect | gate + integrity + secrets + OWNS + state + a ledger block; last line `AUDIT PASS` |
+| `timeout --signal=KILL 120 env OWNS='a/*,b.py' bash tools/re_audit.sh T-003` | worker, LAST step; architect | gate + integrity + secrets + OWNS + state + a ledger block; last line `AUDIT PASS` |
 | `python3 -I -B tools/aw.py doctor` | anyone | the environment can run the kit at all |
 | `python3 -I -B tools/aw.py report` | anyone | writes `REPORT_latest.md`; writes nothing else |
 | `python3 -I -B tools/aw.py integrity` | anyone | frozen files unchanged, metrics at or under their ceiling |

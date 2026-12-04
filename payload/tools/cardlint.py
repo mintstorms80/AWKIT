@@ -351,6 +351,13 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         if m and not re.search(rf"(?m)^{re.escape(m.group(1))}\s*$", c):
             add("ERROR", "L23", i, f"heredoc {m.group(1)} has no closing line in the same command -> the rest of the card becomes its body")
     out += _sh_blocks([fb for fb in d["fenced"] if not (dr[0] <= fb[0] < dr[1])], L); out += [("ERROR", "L47", i, "' & ' in a shell block -> the Hermes terminal refuses it (a heredoc body too under `timeout`): use && or one command per line") for a, b, lg in d["fenced"] if lg in ("bash", "sh", "shell", "console") and d["lane"] in ("ROTE", "CENSUS") and not (dr[0] <= a < dr[1]) for i, x in enumerate(L[a:b - 1], a + 1) if re.search(r"(?:^|\s)&(?:\s|$)", x)]; rp = SEC.get("RED PROOF", (0, 0))
+    for sn in ("PRE-FLIGHT", "STEPS", "GATE", "BACKUP"):   # L48: the LAW-3 prefix on every numbered command row and every BACKUP command line (mirrors .aw/checks.d/card_law3.py)
+        for i, x in _sec_lines(d, sn):
+            if sn == "BACKUP": x = "| 0 | " + x if x.startswith("`") and not x.startswith("```") else ""  # a BACKUP command line starts with one backtick; fence markers, NEW: lines and prose are not commands
+            m = re.match(r"\|\s*\d+\s*\|\s*(?:RED: |GREEN: )?(`+)(.*?)\1", x)
+            sp = m.group(2).strip() if m else None
+            p = re.match(r"timeout --signal=KILL [0-9]+ (\S+)", sp or "")
+            if sp is not None and not (p and not re.match(r"[A-Za-z_]\w*=|\(", p.group(1))) and d["lane"] in ("ROTE", "CENSUS", "SPEC"): add("ERROR" if d["lane"] != "SPEC" else "WARN", "L48", i, "command row without `timeout --signal=KILL <n> ` + a plain command -> the worker re-types it (F-05)")
     first = next((L[i - 1].strip() for i in range(rp[0] + 1, rp[1]) if i < len(L) and L[i - 1].strip()), "")
     if not first: add("ERROR", "L35", rp[0] or 1, "RED PROOF is empty -> R-6: paste the failing line")
     elif d["lane"] == "ROTE" and not (re.match(r"(?i)n/a", first) and len(first) >= 13) and \
@@ -393,6 +400,6 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         else:
             for i in range(1, len(L) + 1):
                 if not d["infence"][i] and not (dr[0] < i < dr[1]) and rx.search(prose(i)): add(sev, rid, i, msg)
-    return sorted(set(out), key=lambda x: (x[2], x[1]))
+    return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

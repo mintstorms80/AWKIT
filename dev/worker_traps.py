@@ -71,9 +71,9 @@ Status: READY | Lane: {lane} | Depends: - | Module: - | Author decisions needed:
 Run from the project root. Any mismatch => STOP (R-1).
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh pre-{cid}` | `GATE OK count=6 min=3` |
-| 2 | `python3 -I -B tools/aw.py integrity` | `@INTEGRITY@` |
-| 3 | `git status --short` | record as E0 in WORKLOG |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-{cid}` | `GATE OK count=6 min=3` |
+| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `@INTEGRITY@` |
+| 3 | `timeout --signal=KILL 30 git status --short` | record as E0 in WORKLOG |
 
 ## BACKUP
 {backup}
@@ -90,8 +90,8 @@ Run from the project root. Any mismatch => STOP (R-1).
 CHAIN: ran=6 +0 -> ran=6 (UNMEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `bash tools/gate.sh {cid}` | `GATE OK count=6 min=3` |
-| 2 | `OWNS='{",".join(owns)}' bash tools/re_audit.sh {cid}` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 900 bash tools/gate.sh {cid}` | `GATE OK count=6 min=3` |
+| 2 | `timeout --signal=KILL 120 env OWNS='{",".join(owns)}' bash tools/re_audit.sh {cid}` | `AUDIT PASS` |
 
 ## INVARIANTS
 - {inv}
@@ -115,12 +115,12 @@ Dry-run: UNMEASURED
 '''
 
 
-UNITTEST = 'python3 -I -B -m unittest discover -s tests -t . -p "{}"'
+UNITTEST = 'timeout --signal=KILL 300 python3 -I -B -m unittest discover -s tests -t . -p "{}"'
 CARDS = {
     "T-002": mk("T-002", "calc.add: fix the wrong sum of two ints", "ROTE",
                 "After this card `tests/chk_red.py` holds a test that failed before the fix and passes after it, and `calc.add` returns the right sum of two ints.",
                 ["tests/chk_red.py", "calc.py"],
-                "`python3 -I -B tools/aw.py start T-002`\n`python3 -I -B tools/aw.py backup T-002 calc.py`\nNEW: tests/chk_red.py",
+                "`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-002`\n`timeout --signal=KILL 120 python3 -I -B tools/aw.py backup T-002 calc.py`\nNEW: tests/chk_red.py",
                 [("write `tests/chk_red.py` (block 1)", "`file exists`"), (f"`{UNITTEST.format('chk_red.py')}`", "`FAILED (failures=1)`"),
                  ("write `calc.py` (block 2)", "`file exists`"), (f"`{UNITTEST.format('chk_red.py')}`", "`Ran 1 test` + `OK`")],
                 "```bash\ncat > tests/chk_red.py <<'EOF'\nimport unittest\n\nimport calc\n\n\nclass TestAddRed(unittest.TestCase):\n    def test_add_two_ints(self):\n        self.assertEqual(5, calc.add(2, 3))\n\n\nif __name__ == \"__main__\":\n    unittest.main()\nEOF\n```\n"
@@ -131,8 +131,8 @@ CARDS = {
     "T-003": mk("T-003", "calc.add: pin the sum of 2 and 3", "ROTE",
                 "After this card `tests/chk_sum.py` pins that `calc.add(2, 3)` is 6.",
                 ["tests/chk_sum.py"],
-                "`python3 -I -B tools/aw.py start T-003`\nNEW: tests/chk_sum.py",
-                [("`python3 -I -B -c \"import sys; sys.path.insert(0, '.'); import calc; print(calc.add(2, 3))\"`", "`6`"), ("write `tests/chk_sum.py` (block below)", "`file exists`"),
+                "`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-003`\nNEW: tests/chk_sum.py",
+                [("`timeout --signal=KILL 60 python3 -I -B -c \"import sys; sys.path.insert(0, '.'); import calc; print(calc.add(2, 3))\"`", "`6`"), ("write `tests/chk_sum.py` (block below)", "`file exists`"),
                  (f"`{UNITTEST.format('chk_sum.py')}`", "`Ran 1 test` + `OK`")],
                 "```bash\ncat > tests/chk_sum.py <<'EOF'\nimport unittest\n\nimport calc\n\n\nclass TestSum(unittest.TestCase):\n    def test_sum_of_2_and_3(self):\n        self.assertEqual(6, calc.add(2, 3))\n\n\nif __name__ == \"__main__\":\n    unittest.main()\nEOF\n```\n\n",
                 "n/a - characterization: the test must pass on the first run.",
@@ -141,17 +141,17 @@ CARDS = {
     "CHK-002": mk("CHK-002", "READ-ONLY: line count of data/notes.txt", "CENSUS",
                   "After this card `.hermes/plans/gate_output/CHK-002.md` holds the line count of `data/notes.txt`.",
                   [".hermes/plans/gate_output/CHK-002.md"],
-                  "`python3 -I -B tools/aw.py start CHK-002`\nNEW: .hermes/plans/gate_output/CHK-002.md",
-                  [("`cat data/notes.txt`", "`3 lines of text`"), ("`wc -l data/notes.txt > .hermes/plans/gate_output/CHK-002.md`", "exit 0"),
-                   ("`cat .hermes/plans/gate_output/CHK-002.md`", "`3 data/notes.txt`")],
+                  "`timeout --signal=KILL 120 python3 -I -B tools/aw.py start CHK-002`\nNEW: .hermes/plans/gate_output/CHK-002.md",
+                  [("`timeout --signal=KILL 30 cat data/notes.txt`", "`3 lines of text`"), ("`timeout --signal=KILL 30 wc -l data/notes.txt > .hermes/plans/gate_output/CHK-002.md`", "exit 0"),
+                   ("`timeout --signal=KILL 30 cat .hermes/plans/gate_output/CHK-002.md`", "`3 data/notes.txt`")],
                   "", "n/a - read-only.", "no file written outside the one OWNS entry",
                   "`python3 -I -B tools/aw.py restore CHK-002` => `RESTORED 0 file(s)`. Nothing to remove: the file is this card's deliverable.",
                   own_note="(read-only card: no backup, no patch; run `python3 -I -B tools/aw.py start CHK-002` first - the audit needs the snapshot)"),
     "T-004": mk("T-004", "uv.lock: pin the revision", "ROTE",
                 "After this card `uv.lock` ends with the line `revision = 2`.",
                 ["uv.lock"],
-                "`python3 -I -B tools/aw.py start T-004`\n`python3 -I -B tools/aw.py backup T-004 uv.lock`",
-                [("`tail -1 uv.lock`", "`# lockfile fixture`"), ("append the line `revision = 2` (block below)", "`file exists`"), ("`tail -1 uv.lock`", "`revision = 2`")],
+                "`timeout --signal=KILL 120 python3 -I -B tools/aw.py start T-004`\n`timeout --signal=KILL 120 python3 -I -B tools/aw.py backup T-004 uv.lock`",
+                [("`timeout --signal=KILL 30 tail -1 uv.lock`", "`# lockfile fixture`"), ("append the line `revision = 2` (block below)", "`file exists`"), ("`timeout --signal=KILL 30 tail -1 uv.lock`", "`revision = 2`")],
                 "```bash\ncat >> uv.lock <<'EOF'\nrevision = 2\nEOF\n```\n\n",
                 "n/a - one appended line: step 3 is the check.", "no other file changed, no commit",
                 "`python3 -I -B tools/aw.py restore T-004` => `RESTORED 1 file(s)`."),

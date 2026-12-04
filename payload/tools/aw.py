@@ -82,9 +82,9 @@ from cardlint import rtext, matches, find_bash, card_owns, card_path, parse_card
 
 
 def _fresh(p: Path) -> None:
-    """A file written a millisecond ago can still stat with its OLD size on Windows: force a re-stat."""
+    """A file written a millisecond ago can still stat with its OLD size on Windows: force a re-stat, never a write."""
     try:
-        os.utime(p, None)
+        p.stat()
     except OSError:
         pass
 
@@ -362,6 +362,7 @@ def end_rec_write(tid: str) -> None:  # the window end: written FIRST by a non-c
 def changed_since_start(rec: dict, cur: dict | None = None):
     old = rec.get("files")
     if rec.get("version") != 2 or not isinstance(old, dict): return None
+    old = {k: v for k, v in old.items() if not any(k.startswith(prefix) for prefix in SNAP_SKIP_ROOT)}
     cur = snap() if cur is None else cur; changed = [k for k, v in cur.items() if old.get(k) != v]; deleted = [k for k in old if k not in cur]; return changed, deleted
 def owns_check(owns: list[str], c: dict[str, str], rec: dict | None = None, cur: dict | None = None) -> tuple[str, list[str]]:
     rec = start_rec() if rec is None else rec
@@ -396,9 +397,32 @@ def ledger_append(block: str) -> str:
     data = lp.read_bytes(); st = jload(AW / "ledger.json", {})
     if st and (len(data) < st["len"] or sha(data[: st["len"]]) != st["sha"]):
         return "LEDGER-REWRITTEN (prefix differs from last seen: append-only violated)"
-    new = data + (b"" if data.endswith(b"\n") else b"\n") + block.encode("utf-8"); lp.write_bytes(new); jsave(AW / "ledger.json", {"len": len(new), "sha": sha(new)})
+    prefix = data + (b"" if data.endswith(b"\n") else b"\n"); payload = block.encode("utf-8")
+    off = len(prefix); new = prefix + payload
+    lp.write_bytes(new)  # the anchor advances only after the ledger write succeeded
+    blocks = list(st.get("blocks") or [])
+    m = re.search(r"(?m)^### RE-AUDIT .* after ([A-Za-z0-9_.-]+)[ \t]*$", block)
+    blocks.append({"off": off, "len": len(payload), "task": m.group(1) if m else "", "sha": sha(payload)})
+    nst = {"len": len(new), "sha": sha(new), "blocks": blocks}
+    if st and "blocks" not in st: nst["legacy_end"] = off  # S-55: only an existing 2.9.5 anchor (no blocks yet) keeps the old shape-check trust for the bytes before this first recorded block, once
+    elif "legacy_end" in st: nst["legacy_end"] = st["legacy_end"]
+    jsave(AW / "ledger.json", nst)
     return "ok"
-def own_reaudit(tl: str, task: str) -> bool:  # S-36: only `### RE-AUDIT <ts> after <task>` blocks of this card, nothing else
+def own_blocks(raw: bytes, s0: int, s1: int, task: str, st: dict) -> bool:
+    if not isinstance(st.get("blocks"), list): return False
+    le = to_int(st.get("legacy_end")); lo = max(s0, le); seen = False
+    if s0 < min(s1, le) and raw[s0:min(s1, le)].strip():  # S-55: the legacy part is shape-checked, never the bytes at or after legacy_end
+        if not own_reaudit(raw[s0:min(s1, le)].decode("utf-8", "replace").lstrip("\r\n"), task): return False
+        seen = True
+    if s1 <= lo: return seen
+    pos = lo
+    for rec in sorted(st["blocks"], key=lambda r: to_int(r.get("off"))):
+        off, ln = to_int(rec.get("off")), to_int(rec.get("len"))
+        if off < lo or off + ln > s1 or rec.get("task") != task: continue
+        if off != pos or sha(raw[off:off + ln]) != rec.get("sha"): return False
+        pos = off + ln; seen = True
+    return seen and pos == s1
+def own_reaudit(tl: str, task: str) -> bool:  # S-36: legacy fallback only
     hd = re.compile(r"### RE-AUDIT .+ after " + re.escape(task)); ls = [x for x in tl.splitlines() if x.strip()]
     return bool(ls) and bool(hd.fullmatch(ls[0])) and all(hd.fullmatch(x) if x.startswith("#") else x.startswith(("- GATE ", "- INTEGRITY", "- secrets=", "- WARN ", "- verdict=")) for x in ls)
 
@@ -407,7 +431,9 @@ def cmd_audit(pos, fl, kv) -> int:
     if len(pos) > 1: die("usage: aw.py audit [T-NNN] -> one id (the card being closed)", 2)
     task = pos[0] if pos else None; chk = "--check" in fl   # --check (S-08): the acceptor's re-run, no ledger write, own gate file
     if task: chk_id(task)
-    if task and not chk: end_rec_write(task)  # S-35: the latest non-check run closes the window; --check writes no record
+    if task and not chk:
+        if start_rec().get("task") == task: end_rec_write(task)  # S-35: only the active card's run closes its window
+        else: print(f"   NOTE window kept: .aw/task-start is {start_rec().get('task')}")
     owns_env = [x for x in os.environ.get("OWNS", "").split(",") if x]; bad = 0; ok, gline, _, _ = run_gate(f"audit-{'check-' if chk else ''}{task or 'adhoc'}", c)
     print(gline); bad += 0 if ok else 1; irc, iline = _integrity(set(), {}); bad += irc
     if "UNMEASURED" in iline:   # no baseline = nothing to compare against: a PASS here would be a silent skip
@@ -418,14 +444,22 @@ def cmd_audit(pos, fl, kv) -> int:
     bad += 1 if sn else 0; lgk = ".hermes/plans/AUDIT_LEDGER.md"; cs = card_rec(task) if chk and task else {}; ce = card_rec(task, True) if cs else {}
     win = bool(cs.get("t0")) and ce.get("start_t0") == cs.get("t0") and isinstance(ce.get("files"), dict)  # S-35: --check judges start -> end
     rec = cs or start_rec(); ostat, out = owns_check(owns_env, c, rec, ce["files"] if win else None)
-    if task and lgk in out:   # S-36: on both paths this card's own RE-AUDIT blocks after `start` are not a write outside OWNS; any other line still is
+    if task and lgk in out:   # S-36 + S-40: the exemption trusts exactly the tool-recorded block bytes, never an imitated shape
         s0 = to_int(((rec or {}).get("files") or {}).get(lgk, [-1])[0]); raw = (PLANS / "AUDIT_LEDGER.md").read_bytes(); s1 = to_int(ce["files"].get(lgk, [-1])[0]) if win else len(raw)
         tl = raw[s0:s1].decode("utf-8", "replace").lstrip("\r\n") if 0 <= s0 <= s1 <= len(raw) else ""
-        if (sha(raw[:s1]) == ce.get("ledger_sha") if win else jload(AW / "ledger.json", {}).get("sha") == sha(raw)) and own_reaudit(tl, task):
+        st40 = jload(AW / "ledger.json", {}); legacy40 = "blocks" not in st40
+        if legacy40 or (s0 < min(s1, to_int(st40.get("legacy_end"))) and raw[s0:min(s1, to_int(st40.get("legacy_end")))].strip()): print("   NOTE legacy ledger anchor: no block records; shape check only (AUD-63)")
+        proven40 = own_reaudit(tl, task) if legacy40 else own_blocks(raw, s0, s1, task, st40)
+        if (sha(raw[:s1]) == ce.get("ledger_sha") if win else st40.get("sha") == sha(raw)) and proven40:
             out = [x for x in out if x != lgk]; ostat = f"{len(out)} outside OWNS" if out else f"ok (AUDIT_LEDGER.md: RE-AUDIT blocks of {task} only{', --check' if chk else ''})"
     if task and (not rec or rec.get("task") != task):  # a card audit without its own marker is unmeasurable
         print(f"   NOTE .aw/task-start is {rec.get('task')!r}, not {task!r} -> run `aw.py start {task}` at the card start")
         out = out + ["OWNS UNMEASURED (task-start mismatch)"]
+    if task and rec.get("card") and rec.get("task") == task:  # S-55: only the audited card's own record
+        cp = card_path(task)
+        if not cp.is_file() or sha(cp.read_bytes()) != rec.get("card"):
+            print(f"CARD-CHANGED {cp} -> deliberate card edit: `aw.py start {task} --fresh`")
+            out = out + [f"CARD-CHANGED {cp}"]
     if task:
         co = card_owns(task)
         if co:
@@ -436,8 +470,17 @@ def cmd_audit(pos, fl, kv) -> int:
     if chk and task and not win: print(f"   NOTE no valid end snapshot for {task} -> judged start -> now" if cs else f"   NOTE legacy: no per-card snapshot for {task}")
     print("OWNS", ostat)
     for x in out[:10]: print("    OUT", x)
-    if win:  # S-35: end -> now is shown, never judged
-        g = changed_since_start({"version": 2, "files": ce["files"]}) or ([], []); post = [x for x in sorted(g[0] + g[1]) if not matches(x, GENERATED)]; sn2 = state_now()
+    if win:  # S-35 + S-42a: end -> now is shown, never judged; tool-made POST noise is not signal
+        g = changed_since_start({"version": 2, "files": ce["files"]}) or ([], []); post = []; sn2 = state_now()
+        raw_post = (ROOT / lgk).read_bytes(); st_post = jload(AW / "ledger.json", {})
+        for x in sorted(g[0] + g[1]):
+            if matches(x, GENERATED) or any(x == f".aw/{n}" for n in STATE): continue
+            if x in (f".hermes/plans/gate_output/audit-{task}.txt", f".hermes/plans/gate_output/audit-check-{task}.txt"): continue
+            if x == lgk:
+                s1 = to_int(ce["files"].get(lgk, [-1])[0]); tl = raw_post[s1:].decode("utf-8", "replace").lstrip("\r\n")
+                own = own_blocks(raw_post, s1, len(raw_post), task, st_post) if "blocks" in st_post else own_reaudit(tl, task)
+                if own: continue
+            post.append(x)
         print(f"POST {len(post)} changed after the end snapshot of {task} (not judged)")
         for x in post[:10]: print("    POST", x + (" (deleted)" if x in g[1] else ""))
         for x in [k for k, v in (ce.get("state") or {}).items() if sn2.get(k) != v]: print("    POST-STATE", x)
@@ -464,13 +507,17 @@ def cmd_audit(pos, fl, kv) -> int:
     print("AUDIT " + ("PASS" if not bad else f"FAIL ({bad})")); return 1 if bad else 0
 # ---------------------------------------------------------------- worker + architect helpers
 def cmd_start(pos, fl, kv) -> int:
-    if not pos: die("usage: aw.py start T-NNN -> run it as the FIRST step of a card", 2)
-    tid = chk_id(pos[0]); S = snap()
-    rec = {"version": 2, "task": tid, "t0": now(), "state": state_now(), "baseline_log": baseline_log_size(), "files": S}; cp = card_path(tid)
-    if cp.is_file():  # a worker that widens its own card later shows up as a state change
-        rec["card"] = sha(cp.read_bytes())
-    TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.json", rec); jsave(TSD / f"{tid}.end.json", {})  # S-35: a restart empties the old window end
-    jsave(AW / "task-start", rec); print(f"START {tid}"); print(f"  fingerprint: {len(S)} files, {len(rec['state'])} state file(s) -> last row: OWNS='{','.join(card_owns(tid))}' bash tools/re_audit.sh {tid} re-checks them")
+    if not pos: die("usage: aw.py start T-NNN [--fresh] -> run it as the FIRST step of a card", 2)
+    tid = chk_id(pos[0]); prior = card_rec(tid); fresh = "--fresh" in fl
+    if prior and not fresh:  # S-41: a plain restart never rebaselines away earlier out-of-OWNS writes
+        rec = prior; S = prior.get("files") or snap(); headline = f"RESTART {tid} (the first start stands; use --fresh to re-baseline)"
+        TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.end.json", {})  # S-55: work after a restart is judged again, not POST
+    else:
+        S = snap(); rec = {"version": 2, "task": tid, "t0": now(), "state": state_now(), "baseline_log": baseline_log_size(), "files": S}; cp = card_path(tid)
+        if cp.is_file(): rec["card"] = sha(cp.read_bytes())
+        TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.json", rec); jsave(TSD / f"{tid}.end.json", {})
+        headline = f"START {tid}"
+    jsave(AW / "task-start", rec); print(headline); print(f"  fingerprint: {len(S)} files, {len(rec.get('state') or {})} state file(s) -> last row: OWNS='{','.join(card_owns(tid))}' bash tools/re_audit.sh {tid} re-checks them")
     return 0
 def cmd_backup(pos, fl, kv) -> int:
     if len(pos) < 2: die("usage: aw.py backup T-NNN path [path..] -> list every file the card will change", 2)
@@ -591,6 +638,7 @@ def cmd_next_id(pos, fl, kv) -> int:
     print(next_id(k)); return 0
 def cmd_ask(pos, fl, kv) -> int:
     if not pos: die('usage: aw.py ask "question" (usually via worker_report.py --ask)', 2)
+    if len(pos) == 1 and pos[0] in ("-h", "--help"): die('usage: aw.py ask "question" (usually via worker_report.py --ask)', 2)
     qp = PLANS / "QUESTIONS.md"
     if not qp.is_file(): write_utf8(qp, "# QUESTIONS\n")
     n = max([int(x) for x in re.findall(r"^## Q-(\d+)", rtext(qp), re.M)] or [0]) + 1; body = _oneline(" ".join(pos))
@@ -598,6 +646,7 @@ def cmd_ask(pos, fl, kv) -> int:
     print(f"ASKED Q-{n:03d}"); return 0
 def cmd_answer(pos, fl, kv) -> int:
     if len(pos) < 2: die('usage: aw.py answer Q-NNN "text" -> the architect/author answers a worker question', 2)
+    if len(pos) == 2 and pos[1] in ("-h", "--help"): die('usage: aw.py answer Q-NNN "text" -> the architect/author answers a worker question', 2)
     if not re.match(r"^Q-\d{3,4}$", pos[0]): die(f"answer: {pos[0]!r} is not a question id -> `aw.py next-id Q` or see QUESTIONS.md", 2)
     qp = PLANS / "QUESTIONS.md"; txt = rtext(qp) if qp.is_file() else ""
     if not re.search(rf"^## {re.escape(pos[0])} \|", txt, re.M):
@@ -823,6 +872,12 @@ def doctor_checks() -> list:
         if wsl.is_file():
             add("WARN", "wsl-bash", f"{wsl} exists -> a bare `bash` from Python is WSL, not git-bash; cards must use the resolved path (set AW_BASH)")
     else: add("OK" if bash else "WARN", "bash", bash or "no bash -> .sh checks and gate.sh are skipped")
+    if "noglob" in os.environ.get("MSYS", ""):   # S-61 (AUD-84): WARN only, never FAIL
+        add("WARN", "transport", "MSYS=noglob makes git-bash drop double quotes in bash -c (AUD-81) -> reg delete \"HKCU\\Environment\" /v MSYS /f, then log off and on")
+    elif bash:
+        try: qo = subprocess.run([bash, "-c", 'x="a b"; [ "$x" = "a b" ] && echo QOK'], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=_clean_env()).stdout or ""
+        except (OSError, subprocess.SubprocessError): qo = ""
+        add("OK" if "QOK" in qo else "WARN", "transport", "bash -c keeps its double quotes" if "QOK" in qo else "bash -c lost its quotes")
     need = ["tools/aw.py", "tools/kit.env", "tools/gate.sh", "tools/re_audit.sh", "tools/worker_report.py", ".aw/ratchet.json",
             ".aw/frozen.txt", ".hermes/plans/AUDIT_LEDGER.md", ".hermes/plans/WORKLOG.md", ".hermes/plans/QUESTIONS.md"]
     miss = [x for x in need if not (ROOT / x).is_file()]
@@ -879,7 +934,7 @@ COMMANDS = {
     "integrity": (cmd_integrity, "integrity [--write-baseline --i-am-architect] [--allow g1,g2]", ("--write-baseline", "--i-am-architect")),
     "ratchet": (cmd_ratchet, "ratchet [--raise N --i-am-architect]", ("--i-am-architect",)),
     "doctor": (cmd_doctor, "doctor", ()),
-    "start": (cmd_start, "start T-NNN", ()),
+    "start": (cmd_start, "start T-NNN [--fresh]", ("--fresh",)),
     "restore": (cmd_restore, "restore T-NNN [--dry-run] [--force]", ("--dry-run", "--force")),
     "backup": (cmd_backup, "backup T-NNN path [path..]", ()),
     "patch": (cmd_patch, "patch FILE OLD.txt NEW.txt", ()),
