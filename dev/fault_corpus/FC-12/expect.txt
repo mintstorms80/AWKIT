@@ -1,0 +1,8 @@
+source: AUD-95
+concept: the deliverable file written by the step is outside the OWNS globs of its module
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: L44 ERROR
+expect_project: -
+holdout: kit
+predicted_by: -

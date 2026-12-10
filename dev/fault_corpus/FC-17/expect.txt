@@ -1,0 +1,8 @@
+source: F-38 (S-112)
+concept: a judged command row (gate.sh) has no timeout --signal=KILL prefix
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: L48 ERROR
+expect_project: none
+holdout: no
+predicted_by: -

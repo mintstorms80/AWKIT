@@ -1,0 +1,8 @@
+source: F-11 (T-043)
+concept: a GATE row expects INTEGRITY OK while the DRY-RUN PROOF of the card shows INTEGRITY FAIL
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: UNMEASURED
+expect_project: -
+holdout: no
+predicted_by: -

@@ -1,0 +1,8 @@
+source: F-05 (CHK-006)
+concept: a ROTE command row starts with VAR= so the worker re-types it and the LAW-3 prefix is missing
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: L48 ERROR
+expect_project: card_law3 ZERO > 0
+holdout: no
+predicted_by: -

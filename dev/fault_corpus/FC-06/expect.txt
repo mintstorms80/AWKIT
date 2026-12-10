@@ -1,0 +1,8 @@
+source: F-12 (T-044)
+concept: a PRE-FLIGHT sha256 row pins a prefix that is not sha256[:12] of the helper file it names
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: none
+expect_project: none
+holdout: no
+predicted_by: -

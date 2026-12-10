@@ -1,0 +1,8 @@
+source: T-049 (Q-061)
+concept: the card changes a file whose numstat a project test pins and its DRY-RUN PROOF has no GATE row output
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: UNMEASURED
+expect_project: -
+holdout: no
+predicted_by: -

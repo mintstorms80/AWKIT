@@ -1,0 +1,8 @@
+source: F-18 (AUD-94)
+concept: the START BLOCK quotes a drive-letter cd that names another tree than the one that runs it
+kit: effort-block
+card: .hermes/plans/cards/QUEUE_2026-12-10.md
+expect_kit: none (refusal after S-82)
+expect_project: -
+holdout: no
+predicted_by: -

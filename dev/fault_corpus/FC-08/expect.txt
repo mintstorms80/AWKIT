@@ -1,0 +1,8 @@
+source: F-16 (CHK-008)
+concept: a CHK id above 6 carries a BACKUP command line without the timeout prefix (LAW-3)
+kit: card-lint
+card: .hermes/plans/cards/CHK-907.md
+expect_kit: L48 ERROR
+expect_project: card_law3 ZERO > 0
+holdout: project
+predicted_by: -

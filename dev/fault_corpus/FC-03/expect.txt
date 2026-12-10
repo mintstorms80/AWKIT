@@ -1,0 +1,8 @@
+source: F-09 (T-035)
+concept: the card's Module: M-90 lists an OWNS file outside the globs of M-90
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: L44 ERROR
+expect_project: -
+holdout: no
+predicted_by: -

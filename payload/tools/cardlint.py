@@ -3,6 +3,7 @@
 aw.py imports it (`from cardlint import ...`); this file never imports aw.py."""
 from __future__ import annotations
 import fnmatch
+import hashlib
 import os
 import re
 import shlex
@@ -424,6 +425,28 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
     for h in sorted({x for x, _i in parse_card(rtext(tp))["heads"]} if tp.is_file() else []):
         at = [i for x, i in d["heads"] if x == h]
         if len(at) > 1: add("ERROR", "L53", at[1], f"`## {h}` appears {len(at)} times outside fences (first repeat: line {at[1]}) -> a template section appears once")
+    sev = "WARN" if d["lane"] == "SPEC" else "ERROR"   # L54-L57 (S-128, PLAN 63.2): free barriers for F-02, F-11, F-12, F-31; ERROR in ROTE/CENSUS, WARN in SPEC like L51
+    insec = lambda i, names: any(s in d["secs"] and d["secs"][s][0] < i < d["secs"][s][1] for s in names)
+    gids = {m.group(1) for s in ("PRE-FLIGHT", "GATE") for i, ln in _sec_lines(d, s) if ln.startswith("|") and not d["infence"][i] for m in re.finditer(r"tools/gate\.sh\s+([\w.-]+)", ln)}
+    for i, c in cmds:   # L54 (F-02): gate.sh <X> writes gate_output/<X>.txt itself
+        for t in _write_targets(c) if insec(i, ("PRE-FLIGHT", "STEPS")) else []:
+            m = re.fullmatch(r"(?:\.hermes/plans/)?gate_output/([\w.-]+)\.txt", t)
+            if m and m.group(1) in gids: add(sev, "L54", i, f"write target {t!r} is the file gate.sh {m.group(1)} owns (gate_output/{m.group(1)}.txt) -> write gate_output/{m.group(1)}.<suffix>.txt")
+    rows = [(i, [c for c in _cells(ln) if c.strip()]) for s in ("PRE-FLIGHT", "GATE") for i, ln in _sec_lines(d, s) if ln.startswith("|") and not d["infence"][i]]
+    if any("INTEGRITY OK" in (cl[2] if len(cl) > 2 else "") for _i, cl in rows):   # L55 (F-11): the proof contradicts a row that expects INTEGRITY OK
+        for i, ln in _sec_lines(d, "DRY-RUN PROOF"):
+            if ln.lstrip().startswith("INTEGRITY FAIL"): add(sev, "L55", i, f"DRY-RUN PROOF line {ln.strip()[:60]!r} contradicts the row expecting INTEGRITY OK -> the proof contradicts the row; fix the tree or the expectation")
+    root = path.resolve().parents[3] if len(path.resolve().parents) > 3 else None   # L56 (F-12): a pinned sha256 prefix must be the real file's; a missing file may be NEW
+    for i, cl in rows:
+        m = re.search(r"sha256sum\s+([^\s`|;&]+)", cl[1]) if len(cl) > 2 else None; h = re.search(r"`([0-9a-f]{8,64})`", cl[2]) if m else None
+        f = root / m.group(1) if root and m and h else None
+        if f and f.is_file():
+            real = hashlib.sha256(f.read_bytes()).hexdigest()
+            if not real.startswith(h.group(1)): add(sev, "L56", i, f"sha256sum {m.group(1)} expects `{h.group(1)}` but the file's sha256 starts {real[:12]} -> pin `{real[:12]}`")
+    for i, ln in _sec_lines(d, "OWNS"):   # L57 (F-31): one path per OWNS bullet, no text after it
+        if d["infence"][i] or not ln.strip().startswith("-"): continue
+        body = ln.strip()[1:].strip(); sp = re.search(r"`([^`]+)`", body); rest = body[sp.end():] if sp else body[len(body.split()[0]):] if body.split() else ""
+        if rest.strip(): add(sev, "L57", i, f"OWNS bullet has text after the path ({rest.strip()[:40]!r}) -> one path per bullet, no comment; NEW goes to the BACKUP `NEW:` line")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

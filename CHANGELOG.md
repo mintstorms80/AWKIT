@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 2.9.8 - 2026-12-10 (Author: Q-149; S-128)
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-128; PLAN 63.2, 63.6): card-lint L54, a PRE-FLIGHT or STEPS write target that is the `gate_output/<X>.txt` file a `tools/gate.sh <X>` row owns (F-02 / FC-01); the dev/diff_lint check now expects the reference fixture CHK-007, the known F-02 victim, to fire L54 (`fixtures_diff=1`) (2 checks; selftest 455 -> 457).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-128; PLAN 63.2): card-lint L55, a DRY-RUN PROOF line `INTEGRITY FAIL ...` under a row that expects `INTEGRITY OK` (F-11 / FC-05) (2 checks; selftest 457 -> 459).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-128; PLAN 63.2): card-lint L56, a `sha256sum <path>` row whose pinned hex prefix is not the file's sha256 (F-12 / FC-06) (2 checks; selftest 459 -> 461).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-128; PLAN 63.2): card-lint L57, an OWNS bullet with text after the path (F-31 / FC-16) (2 checks; selftest 461 -> 463).
+
 ## 2.9.7 - 2026-12-10 (Author: Q-138, Q-139; S-70, S-71, S-82, S-83, S-85, S-90..S-93, S-101, S-103, S-104, S-106, S-115, S-116, S-118..S-122, S-124..S-126)
 - `payload/tools/learn.py`, `selftest.py` (S-91; AUD-113): the learn-signal scan fixes (checks l5-l8; selftest 374 -> 378).
 - `payload/tools/learn.py`, `payload/.hermes/plans/SELF_IMPROVE.md`, `selftest.py` (S-92; AUD-113): the STATUS shapes `learn.py` reads and SELF_IMPROVE.md section 6 (checks l5c, l9-l11; selftest 378 -> 382).

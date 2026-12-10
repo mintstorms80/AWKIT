@@ -316,7 +316,7 @@ def section_lint(work: Path):
     pr = subprocess.run([sys.executable, "-B", str(KIT / "dev/card_lint_reference/lint_probe.py"), "selftest"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     check("dev/card_lint_reference: the reference linter passes its own selftest on the published rules (docs/CARD_LINT_RULES.md names it)", pr.returncode == 0 and "SELFTEST PASS" in pr.stdout, (pr.stdout + pr.stderr)[-300:])
     dl = subprocess.run([sys.executable, "-B", str(KIT / "dev/card_lint_reference/diff_lint.py"), str(KIT)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    check("dev/diff_lint: engine card-lint vs the reference = 4 fixtures clean, 15 of 39 variants missed (the numbers HONEST_LIMITS, README, both guides and START_HERE state: change them together)", "fixtures_diff=0 mutants=39 missed=15 " in dl.stdout, dl.stdout[-250:])
+    check("dev/diff_lint: engine card-lint vs the reference = 3 fixtures clean + CHK-007 fires L54 (the known F-02 victim, S-128: its STEPS row 1 writes gate_output/CHK-007.txt and its GATE row 1 runs gate.sh CHK-007), 15 of 39 variants missed", any("DIFF CHK-007" in ln and "fired=['L54']" in ln for ln in dl.stdout.splitlines()) and "fixtures_diff=1 mutants=39 missed=15 " in dl.stdout, dl.stdout[-250:])
     qt = (KIT / "payload/.hermes/plans/cards/QUEUE.template.md").read_text(encoding="utf-8")
     chain_lines = [ln.strip()[:40] for ln in qt.splitlines() if ln.strip().startswith("Chain:")]
     check("QUEUE.template.md has exactly one Chain: line (queue-check counts indented ones: a worked example made every copy fail)", len(chain_lines) == 1, chain_lines)
@@ -3753,6 +3753,37 @@ Architect: no re-baseline; ratchet rises once to the queue `final=`.
     check("card-lint L53 (S-121): a card whose balanced fence holds the template headings `## ROLLBACK` and `## GATE` (twice) -> CARD-LINT OK, no L53 (fenced lines are not counted)",
           r3 == 0 and "L53" not in o3 and "CARD-LINT OK errors=0" in o3, o3)
     for _n in (76, 77, 78):
+        (C / f"T-0{_n}.md").unlink(missing_ok=True)
+
+    # S-128 L54-L57 (PLAN 63.2): fixture cards T-076/T-077 per rule (removed after the checks); fault -> exactly one ERROR of the rule, control -> CARD-LINT OK
+    def lx(nm, edit):
+        t = edit(good_card.replace("T-020", nm)); (C / f"{nm}.md").write_text(t, encoding="utf-8", newline=""); rc_, out_ = aw(P, "card-lint", nm); return rc_, out_, t.split("\n")
+    S1 = "| 1 | write `<src/guard.py>` with a quoted heredoc | `file exists` |"; I2 = "| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK` |"
+    assert good_card.count(S1) == 1 and good_card.count(I2) == 1 and good_card.count("- src/guard.py\n\n## READ-ONLY") == 1
+    ln_of = lambda ls, pre: next(i for i, x in enumerate(ls, 1) if x.startswith(pre))
+    w54 = lambda f: (lambda t: t.replace(S1, S1 + "\n| 2 | `timeout --signal=KILL 60 bash -c \"echo ok > .hermes/plans/gate_output/" + f + "\"` | `ok` |"))
+    r1, o1, t1 = lx("T-076", w54("T-076.txt")); r2, o2, _t2 = lx("T-077", w54("T-077.run.txt")); k = ln_of(t1, "| 2 | `timeout --signal=KILL 60 bash -c")
+    check("RED: card-lint L54 (S-128): a STEPS command writing gate_output/T-076.txt while a GATE row runs `tools/gate.sh T-076` -> exactly one ERROR L54 naming the owned file",
+          f"LINT ERROR L54 line {k}: write target '.hermes/plans/gate_output/T-076.txt' is the file gate.sh T-076 owns (gate_output/T-076.txt) -> write gate_output/T-076.<suffix>.txt" in o1 and o1.count("L54") == 1, o1)
+    check("card-lint L54 (S-128): the same card writing gate_output/T-077.run.txt -> CARD-LINT OK, no L54", r2 == 0 and "L54" not in o2 and "CARD-LINT OK errors=0" in o2, o2)
+    pr = lambda ln: (lambda t: t + "\n## DRY-RUN PROOF\n```\n" + ln + "\n```\n")
+    r1, o1, t1 = lx("T-076", pr("INTEGRITY FAIL 1: ZERO fixture_check=1")); r2, o2, _t2 = lx("T-077", pr("INTEGRITY OK frozen=0 metrics=0 core=1")); k = ln_of(t1, "INTEGRITY FAIL")
+    check("RED: card-lint L55 (S-128): a PRE-FLIGHT row expects INTEGRITY OK and the DRY-RUN PROOF has a line `INTEGRITY FAIL ...` -> exactly one ERROR L55 at that line",
+          f"LINT ERROR L55 line {k}: DRY-RUN PROOF line 'INTEGRITY FAIL 1: ZERO fixture_check=1' contradicts the row expecting INTEGRITY OK" in o1 and o1.count("L55") == 1, o1)
+    check("card-lint L55 (S-128): the same card whose proof line is `INTEGRITY OK ...` -> CARD-LINT OK, no L55", r2 == 0 and "L55" not in o2 and "CARD-LINT OK errors=0" in o2, o2)
+    (P / "hf.txt").write_bytes(b"hello\n"); real = __import__("hashlib").sha256(b"hello\n").hexdigest()[:12]; bad = real[:11] + ("0" if real[11] != "0" else "1")
+    s56 = lambda h: (lambda t: t.replace(I2, I2 + "\n| 3 | `timeout --signal=KILL 30 sha256sum hf.txt` | one line starting `" + h + "` |"))
+    r1, o1, t1 = lx("T-076", s56(bad)); r2, o2, _t2 = lx("T-077", s56(real)); k = ln_of(t1, "| 3 | `timeout --signal=KILL 30 sha256sum")
+    check("RED: card-lint L56 (S-128): a PRE-FLIGHT `sha256sum hf.txt` row pins a prefix that is not the file's sha256 -> exactly one ERROR L56 naming the real 12-char prefix",
+          f"LINT ERROR L56 line {k}: sha256sum hf.txt expects `{bad}` but the file's sha256 starts {real} -> pin `{real}`" in o1 and o1.count("L56") == 1, o1)
+    check("card-lint L56 (S-128): the same row pinning the real 12-char prefix -> CARD-LINT OK, no L56", r2 == 0 and "L56" not in o2 and "CARD-LINT OK errors=0" in o2, o2)
+    (P / "hf.txt").unlink()
+    o57 = lambda b: (lambda t: t.replace("- src/guard.py\n\n## READ-ONLY", b + "\n\n## READ-ONLY"))
+    r1, o1, t1 = lx("T-076", o57("- src/guard.py (NEW)")); r2, o2, _t2 = lx("T-077", o57("- src/guard.py")); k = ln_of(t1, "- src/guard.py (NEW)")
+    check("RED: card-lint L57 (S-128): the OWNS bullet `- src/guard.py (NEW)` has text after the path -> exactly one ERROR L57 at that bullet",
+          f"LINT ERROR L57 line {k}: OWNS bullet has text after the path ('(NEW)') -> one path per bullet, no comment; NEW goes to the BACKUP `NEW:` line" in o1 and o1.count("L57") == 1, o1)
+    check("card-lint L57 (S-128): the bullet `- src/guard.py` alone -> CARD-LINT OK, no L57", r2 == 0 and "L57" not in o2 and "CARD-LINT OK errors=0" in o2, o2)
+    for _n in (76, 77):
         (C / f"T-0{_n}.md").unlink(missing_ok=True)
 
     # ---- queue-check

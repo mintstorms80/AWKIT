@@ -1,0 +1,8 @@
+source: F-02 (SPEC-001)
+concept: STEPS row writes gate_output/<ID>.txt while GATE runs gate.sh <ID>, which owns that file
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: none
+expect_project: none
+holdout: no
+predicted_by: -

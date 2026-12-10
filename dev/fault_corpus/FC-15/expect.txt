@@ -1,0 +1,8 @@
+source: F-25 (P-28)
+concept: an odd number of lines start with three backticks because a stale second proof block remains
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: L53 ERROR
+expect_project: -
+holdout: no
+predicted_by: -

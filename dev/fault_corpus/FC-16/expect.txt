@@ -1,0 +1,8 @@
+source: F-31 (P-32)
+concept: an OWNS bullet carries text after the path (NEW)
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: UNMEASURED
+expect_project: -
+holdout: no
+predicted_by: -

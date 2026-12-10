@@ -1,0 +1,1 @@
+overlay for every fixture: the clean base card T-901 and a minimal PLAN_latest.md; FC-NN/tree/ overlays this, FC-NN/control/ overlays tree/ again (the fault line fixed). @ROOT@ in a file = the scratch root.

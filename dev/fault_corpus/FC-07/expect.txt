@@ -1,0 +1,8 @@
+source: F-14 (T-043, AUD-85)
+concept: a PLAN amendment line widens the scope of S-78 and the GOAL of the card lacks it
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: none (L50 after S-83)
+expect_project: -
+holdout: no
+predicted_by: -

@@ -1,0 +1,8 @@
+source: F-24 (P-27)
+concept: a PLAN line EXPECT fixture_total = 17 cited in Plan refs is absent verbatim from the DRY-RUN PROOF
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: L52 ERROR
+expect_project: -
+holdout: no
+predicted_by: -

@@ -1,0 +1,8 @@
+source: F-20 (T-052, T-053)
+concept: a GATE gate.sh row expects count=1 while CHAIN says ran=2 after the card
+kit: card-lint
+card: .hermes/plans/cards/T-901.md
+expect_kit: none (L51 after S-85)
+expect_project: -
+holdout: no
+predicted_by: -
