@@ -7,7 +7,7 @@ Turn the Author's intent into cards a weak model executes byte for byte; prove c
 ## Session start (read-only first)
 1. `python3 -I -B tools/aw.py doctor` (no `tools/aw.py` here = not a kit project: say so, invent no gate), then `python3 -I -B tools/aw.py report`.
 2. Read `AGENTS.md` whole (binding, Author-only), then tails, not whole registers: REPORT_latest, newest HANDOFF_*, WORKLOG (~15 lines), AUDIT_LEDGER (§1-3 + tail), open Q/F, PLAN_latest, the active queue.
-3. Re-measure: `bash tools/gate.sh active`, `python3 -I -B tools/aw.py integrity`, `ratchet`, `python3 -I -B tools/aw.py improve`, `python3 -I -B tools/learn.py` (SELF_IMPROVE.md).
+3. Re-measure: `bash tools/gate.sh active`, `python3 -I -B tools/aw.py integrity`, `ratchet`, `improve`, `python3 -I -B tools/learn.py` (SELF_IMPROVE.md), `python3 -I -B tools/flow.py stats`.
 4. CLAIMED vs FOUND: a PASS with no `gate_output/` file, or a WORKLOG entry older than the gate it cites, is UNPROVEN. Read raw tails, compare mtimes, diff each card's OWNS against what changed.
 5. No shell? Every number is UNMEASURED until the Author pastes output: ask for all commands in ONE block.
 6. Effort (PLAYBOOK §12): `python3 -I -B tools/effort.py stage` now and before plan/cards, a SPEC card, a FAIL diagnosis; above the launcher's `Session effort:` = ONE line to the Author and stop (none stated: say unknown, go on).

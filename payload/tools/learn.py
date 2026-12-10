@@ -40,17 +40,40 @@ out = []
 def sug(kind, evidence, barrier):
     out.append(f"LEARN SUGGEST {kind} | {evidence} | barrier: {barrier}")
 
-# 1. recurring pitfall families across every register + gate output
+# 1. recurring pitfall families: the 4 registers + red run files (S-91: an occurrence is a real line, not the kit's own text)
+if not PL.is_dir():
+    print(f"LEARN BLIND no .hermes/plans under {ROOT}")
+    sys.exit(3)
+_rx = next((ln.split("=", 1)[1] for ln in lines(ROOT / "tools" / "kit.env") if ln.startswith("FAIL_REGEX=")), None)
+try:
+    FAIL_RX = re.compile(_rx) if _rx else None  # no key = matches nothing (the engine's `$^`): no default pattern here
+except re.error:
+    FAIL_RX = None
+LAW3 = re.compile(r"timeout\s+(--signal=\S+|-s\s+\S+)\s+\d+")
 SRC = [p for n in ("WORKLOG.md", "AUDIT_LEDGER.md", "ARCHITECT_FEEDBACK.md", "QUESTIONS.md") if (p := PL / n).exists()]
-SRC += sorted((PL / "gate_output").glob("*.txt")) if (PL / "gate_output").is_dir() else []
+_GD = PL / "gate_output"
+def _red(p):
+    return FAIL_RX and (lines(p) or [""])[0].startswith("$ ") and FAIL_RX.search(chr(10).join(lines(p)))
+RUNS = [p for p in (sorted(_GD.glob("*.txt")) if _GD.is_dir() else []) if _red(p)]
+_CP = [p for p in sorted((_GD / "fail").glob("*.txt")) if _red(p)]  # S-90 copies; direct children only (no rglob)
+for p in list(RUNS):  # the red <name>.txt is the twin of its newest copy: drop one copy with the same lines
+    twin = next((c for c in reversed(_CP) if lines(c) == lines(p)), None)
+    if twin:
+        _CP.remove(twin)
+RUNS += _CP
 hits = defaultdict(list)
-for p in SRC:
+for p in SRC + RUNS:
+    skip = False
     for i, ln in enumerate(lines(p), 1):
-        if ln.lstrip().startswith(("#", "|", "-", "*")) or p.suffix == ".txt":
+        if p.name == "AUDIT_LEDGER.md" and ln.startswith(("## ", "### ")):
+            skip = ln.startswith("### ") and ("RE-AUDIT" in ln or "ARCH-ACCEPT" in ln)
+        if skip or "LEARN SUGGEST" in ln or (p in RUNS and ln.startswith(("PASS", "ok", "OK"))):
+            continue
+        if ln.lstrip().startswith(("#", "|", "-", "*")) or p in RUNS:
             for fam, (rx, _) in FAMILIES.items():
                 if fam in PROSE_ONLY and ln.lstrip().startswith("|"):
                     continue  # a register table row names a finding, it is not a decision to defer
-                if re.search(rx, ln, re.I):
+                if re.search(rx, LAW3.sub("", ln) if fam == "timeout" else ln, re.I):
                     hits[fam].append(f"{p.name}:{i}")
 for fam, h in sorted(hits.items(), key=lambda kv: -len(kv[1])):
     if len(h) >= 3:
@@ -93,23 +116,31 @@ fails = sum(1 for r in runs.values() for x in r if x[0] in ("FAIL", "STOP"))
 if tot >= 10 and fails * 5 > tot:
     sug("high-fail-rate", f"{fails}/{tot} worklog runs FAIL/STOP", "lane every judgement step as SPEC; check card-lint ERRORs were zero before shipping")
 
-# 3. open findings: severity mix and age (two real ledger shapes: table rows and `### AUD-NN | SEV | date | STATUS`)
+# 3. open findings: the FIRST row of an id sets severity and status; a later `STATUS AUD-NN <STATE>` or `STATUS AUD-NN <YYYY-MM-DD>[:] <STATE>` wins (S-92)
 led = lines(PL / "AUDIT_LEDGER.md")
-st = {}   # AUD-NN -> [severity, is_open, first line]; a later `STATUS AUD-NN <state>` row wins, an id counts once (S-07)
+st = {}   # AUD-NN -> [severity, is_open (None = no readable status), first line]
+SHAPE = re.compile(r"\bSTATUS (AUD-\d+)\s+(?:\d{4}-\d{2}-\d{2}:?\s+)?(OPEN|AUTHOR|FIXED|WONTFIX)\b")
+badl = []   # lines where `STATUS AUD-NN` occurs more often than the two shapes match (AGENTS.md:7: named, never guessed)
 for i, ln in enumerate(led, 1):
     m = re.search(r"\b(AUD-\d+)\b\s*\|\s*(CRIT|HIGH|MED|LOW)\b(.*)", ln)
-    if m:
-        e = st.setdefault(m.group(1), [m.group(2), False, i])
-        e[0], e[1] = m.group(2), bool(re.search(r"\|\s*(OPEN|AUTHOR)\b", m.group(3)))
-    for sid, state in re.findall(r"\bSTATUS (AUD-\d+) (OPEN|AUTHOR|FIXED|WONTFIX)\b", ln):
+    if m and m.group(1) not in st:
+        s = re.search(r"\|\s*(OPEN|AUTHOR|FIXED|WONTFIX)\b", m.group(3))
+        st[m.group(1)] = [m.group(2), (s.group(1) in ("OPEN", "AUTHOR")) if s else None, i]
+    got = SHAPE.findall(ln)
+    for sid, state in got:
         if sid in st:
             st[sid][1] = state in ("OPEN", "AUTHOR")
+    if len(re.findall(r"\bSTATUS (AUD-\d+)\b", ln)) > len(got):
+        badl.append(i)
 openr = [(k, v[0], v[2]) for k, v in st.items() if v[1]]
 hi = [x for x in openr if x[1] in ("CRIT", "HIGH")]
 if hi:
     sug("open-severe", f"{len(hi)} CRIT/HIGH OPEN: {', '.join(x[0] for x in hi[:5])}, AUDIT_LEDGER.md:{hi[0][2]}", "a card or a QUESTION per finding before any new feature")
 if len(openr) >= 8:
     sug("ledger-backlog", f"{len(openr)} OPEN findings", "one cleanup queue; findings older than the last release get WONTFIX or a card")
+nost = [k for k, v in st.items() if v[1] is None]
+if nost or badl:
+    sug("status-unreadable", f"{len(nost)} findings without a status ({', '.join(nost[:5])}), {len(badl)} STATUS lines in no accepted shape, AUDIT_LEDGER.md:{', :'.join(str(n) for n in badl[:3])}", "state each finding in its row (`| OPEN|AUTHOR|FIXED|WONTFIX`) or in a later `STATUS AUD-NN <STATE>` / `STATUS AUD-NN <YYYY-MM-DD>: <STATE>` line, one id per line (ARCHITECT.md:47)")
 
 # 4. ratchet lag: newest measured passing count vs the floor
 try:
@@ -203,8 +234,26 @@ for i, ln in enumerate(lines(PL / "PROPOSALS.md"), 1):
         if n >= 3:
             sug("stale-proposal", f"{c[0]} PROPOSED since {c[1]}, {n} later METRICS rows, PROPOSALS.md:{i}", "decide it: ACCEPTED with a card, REJECTED with the reason, or NO_EFFECT; a proposal nobody moves is noise")
 
+# 10. LEARN_ACK.md (D-89, S-93): the LAST row of a Key decides; a suggestion stays hidden while its count < Hits + 3; an unreadable row hides nothing
+ack, badr = {}, 0
+for ln in lines(PL / "LEARN_ACK.md"):
+    c = [x.strip() for x in ln.strip().strip("|").split("|")]
+    if ln.startswith("|") and c[0] != "Key" and not re.fullmatch(r"[-: ]+", c[0]):
+        ok = len(c) >= 4 and re.fullmatch(r"[0-9]+", c[1]) is not None and bool(c[3])
+        badr += not ok
+        ack[c[0]] = int(c[1]) if ok else None
+shown = []
+for o in out:
+    kind, ev = o[14:].split(" | ")[:2]   # 14 = len("LEARN SUGGEST ")
+    t = re.match(r"([A-Z]+-\d+):?(?=\s|$)", ev)
+    cnt = re.search(r"(?<![\w.:/-])\d+(?![\w.:-])", ev[t.end():] if t else ev)
+    hit = ack.get(kind + (" " + t.group(1) if t else ""))
+    if not (cnt and hit is not None and int(cnt.group()) < hit + 3):
+        shown.append(o)
+note = [f"LEARN ACKED {len(out) - len(shown)} unreadable={badr} (LEARN_ACK.md)"] if len(shown) < len(out) or badr else []
+nsh, out = len(shown), shown + note
 for o in out:
     print(o)
-print("LEARN OK" if not out else f"LEARN SUGGEST {len(out)}")
+print("LEARN OK" if not nsh else f"LEARN SUGGEST {nsh}")
 if "--write" in sys.argv:
-    (PL / "LEARN_latest.md").write_text("# LEARN_latest (generated by tools/learn.py, read-only miner; candidates, not findings)\n\n" + "\n".join("- " + o for o in out) + f"\n\n{out and 'LEARN SUGGEST ' + str(len(out)) or 'LEARN OK'}\n", encoding="utf-8")
+    (PL / "LEARN_latest.md").write_text("# LEARN_latest (generated by tools/learn.py, read-only miner; candidates, not findings)\n\n" + "\n".join("- " + o for o in out) + f"\n\n{nsh and 'LEARN SUGGEST ' + str(nsh) or 'LEARN OK'}\n", encoding="utf-8")

@@ -306,6 +306,10 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         if int(cvec.group(2)) != floor: add("ERROR", "L15", i, f"PRE-FLIGHT min={cvec.group(2)} != live floor {floor} -> re-measure (ratchet)")
     if not any("integrity" in ln for _i, ln in pf):
         add("ERROR", "L15", SEC.get("PRE-FLIGHT", (1, 1))[0], "PRE-FLIGHT needs an `aw.py integrity` row expecting INTEGRITY OK")
+    for i, ln in _sec_lines(d, "GATE"):   # L51 (S-85): a GATE gate.sh row expects the CHAIN ran=<after>; PRE-FLIGHT rows are L15's, a count in DRY-RUN PROOF is never read
+        if d["infence"][i] or not (ln.startswith("|") and "tools/gate.sh" in ln and after is not None and after == before + k): continue
+        cells = [c for c in _cells(ln) if c.strip()]; cm = re.search(r"count=(\d+)", cells[2] if len(cells) > 2 else "")
+        if cm and int(cm.group(1)) != after: add("WARN" if d["lane"] == "SPEC" else "ERROR", "L51", i, f"GATE count={cm.group(1)} != CHAIN ran={after} -> the gate runs after the card's tests are added")
     for i, ln in enumerate(L, 1):
         if d["infence"][i] or (dr[0] < i < dr[1]) or PLACEHOLDER_RE.search(ln): continue
         for m in re.finditer(r"(?:min_tests=|min=|floor )(\d+)", ln):
@@ -400,6 +404,26 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         else:
             for i in range(1, len(L) + 1):
                 if not d["infence"][i] and not (dr[0] < i < dr[1]) and rx.search(prose(i)): add(sev, rid, i, msg)
+    pl = path.resolve().parent.parent / "PLAN_latest.md"   # S-83 L50 / S-120 L52: the plan of the project the card sits in (<root>/.hermes/plans/cards/<card>.md); no plan -> no check
+    if path.resolve().parent.name == "cards" and pl.is_file():
+        PL = rtext(pl).splitlines(); proof = "\n".join(L[dr[0]:dr[1] - 1]) if dr[0] else ""; sev = "WARN" if d["lane"] == "SPEC" else "ERROR"
+        refs = [(i, {int(x) for x in m.group(1).split(",")}) for i in range(1, len(L) + 1) if not d["infence"][i] and not (dr[0] <= i < dr[1]) and (m := re.match(r"Plan refs: (\d+(?:,\d+)*)\s*$", L[i - 1]))]
+        cited, at = set().union(*(s for _i, s in refs)), (refs[0][0] if refs else 1)
+        sids = sorted(set(re.findall(r"S-\d+[a-z]?", L[0] if L else "")))
+        rxs = [re.compile(r"(?<![\w-])" + re.escape(s) + r"(?![\w])") for s in sids]   # whole token: S-42 does not match S-42b
+        for s, rx in zip(sids, rxs):
+            need = sorted(i for i, ln in enumerate(PL, 1) if rx.search(ln) and i not in cited)
+            if need: add(sev, "L50", at, f"Plan refs lacks PLAN_latest.md:{','.join(map(str, need))} (lines naming {s}) -> read each line, cite it")
+        for n in sorted(cited) if sids else []:
+            if not (1 <= n <= len(PL) and any(rx.search(PL[n - 1]) for rx in rxs)): add("WARN", "L50", at, f"Plan refs cites PLAN_latest.md:{n} which names none of {', '.join(sids)} (stale after a plan edit) -> re-read it")
+        for n in sorted(cited):   # L52 (P-27): not waivable in any lane
+            if 1 <= n <= len(PL) and PL[n - 1].lstrip().startswith("EXPECT ") and PL[n - 1].strip() not in proof: add("ERROR", "L52", at, f"DRY-RUN PROOF lacks PLAN_latest.md:{n} EXPECT line -> copy it verbatim")
+    fl = [i for i, ln in enumerate(L, 1) if ln.startswith("```")]   # L53 (S-121, P-28): an odd fence count swallows the rest of the card; a template H2 repeated outside fences
+    if len(fl) % 2: add("ERROR", "L53", fl[-1], f"{len(fl)} lines start with three backticks (odd) -> the last one, line {fl[-1]}, has no partner and swallows the rest of the card; close it")
+    tp = path.resolve().parent.parent / "TASK_CARD.template.md"   # the template of the project the card sits in; none -> no heading half
+    for h in sorted({x for x, _i in parse_card(rtext(tp))["heads"]} if tp.is_file() else []):
+        at = [i for x, i in d["heads"] if x == h]
+        if len(at) > 1: add("ERROR", "L53", at[1], f"`## {h}` appears {len(at)} times outside fences (first repeat: line {at[1]}) -> a template section appears once")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

@@ -182,6 +182,13 @@ def run_gate(label: str | None, c: dict[str, str]) -> tuple[bool, str, int, int]
     elif count < floor: reasons.append(f"count<{floor}")
     ok = not reasons; tail = "\n".join(out.strip().splitlines()[-20:]); f = gate_file(label); f.parent.mkdir(parents=True, exist_ok=True)
     write_utf8(f, f"$ {cmd}\n(cwd={c.get('TEST_DIR', '.')}) {now()}\n{tail}\n")
+    if not ok:   # S-90: every red run keeps its own copy in gate_output/fail/ (never beside <name>.txt: flow.py/learn.py glob gate_output/*.txt)
+        fd = f.parent / "fail"; fd.mkdir(exist_ok=True); b0 = f"{f.stem}.{time.strftime('%Y%m%dT%H%M%S')}"
+        for k in range(1, 10000):
+            try:
+                with open(fd / (b0 + ("" if k == 1 else f"-{k}") + ".txt"), "xb") as h: h.write(f.read_bytes())   # "x": an existing copy is never rewritten
+                break
+            except FileExistsError: pass
     line = f"GATE {'OK' if ok else 'FAIL'} count={count} min={floor}" + ("" if ok else " reason=" + ",".join(reasons))
     return ok, line, count, floor
 def cmd_gate(pos, fl, kv) -> int:
@@ -431,6 +438,9 @@ def cmd_audit(pos, fl, kv) -> int:
     if len(pos) > 1: die("usage: aw.py audit [T-NNN] -> one id (the card being closed)", 2)
     task = pos[0] if pos else None; chk = "--check" in fl   # --check (S-08): the acceptor's re-run, no ledger write, own gate file
     if task: chk_id(task)
+    if chk and task:   # S-119 (P-22): no recorded window = unmeasurable, never the live window of another card
+        cs0, ce0 = card_rec(task), card_rec(task, True)
+        if not cs0 or (ce0 and ce0.get("start_t0") != cs0.get("t0")): print(f"UNMEASURABLE no recorded window for {task}"); return 1
     if task and not chk:
         if start_rec().get("task") == task: end_rec_write(task)  # S-35: only the active card's run closes its window
         else: print(f"   NOTE window kept: .aw/task-start is {start_rec().get('task')}")

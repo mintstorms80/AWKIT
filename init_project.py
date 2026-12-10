@@ -28,10 +28,10 @@ LANGS = {"bg": "Bulgarian", "en": "English"}
 # ONE classification for install and --check. ENGINE = the kit's own code/docs (must be byte-identical after install).
 # Everything not listed here is STATE: the project's kit.env, ratchet, frozen list, checks and every plan register.
 ENGINE_GLOBS = (
-    "tools/aw.py", "tools/cardlint.py", "tools/gate.sh", "tools/re_audit.sh", "tools/worker_report.py", "tools/learn.py", "tools/review_pack.py", "tools/findings_lint.py", "tools/effort.py", ".githooks/pre-commit",
+    "tools/aw.py", "tools/cardlint.py", "tools/gate.sh", "tools/re_audit.sh", "tools/worker_report.py", "tools/learn.py", "tools/review_pack.py", "tools/findings_lint.py", "tools/effort.py", "tools/flow.py", ".githooks/pre-commit",
     ".aw/KIT_VERSION", ".aw/checks.d/README.md", ".aw/checks.d/example_todo_count.py.disabled", ".aw/checks.d/example_debug_tags.py.disabled",
     ".hermes/prompts/*", ".hermes/plans/TASK_CARD.template.md", ".hermes/plans/PLAYBOOK.md",
-    ".hermes/plans/START_BLOCKS.md", ".hermes/plans/SELF_IMPROVE.md", ".hermes/plans/CARD_PATTERNS.md", ".hermes/plans/GUIDE.md",
+    ".hermes/plans/START_BLOCKS.md", ".hermes/plans/SELF_IMPROVE.md", ".hermes/plans/LEARN_ACK.md", ".hermes/plans/CARD_PATTERNS.md", ".hermes/plans/GUIDE.md",
     ".hermes/plans/HANDOFF.template.md", ".hermes/plans/QUESTIONNAIRE.template.md",
     ".hermes/plans/AUTHOR_ANSWERS.template.md", ".hermes/plans/cards/QUEUE.template.md",
     ".hermes/plans/gate_output/.gitkeep", ".gitattributes",

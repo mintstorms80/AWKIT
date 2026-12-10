@@ -214,6 +214,7 @@ python3 -I -B tools/aw.py answer Q-001 "отговорът, едно изреч�
 | `python3 -I -B tools/aw.py modules` | архитект | регистърът на модулите няма цикъл и всеки файл има един собственик |
 | `OWNS='a/*,b.py' python3 -I -B tools/aw.py audit T-003` | работник, архитект | същото като `re_audit.sh` (то само го вика), без bash; без `OWNS` всеки променен файл излиза "извън OWNS" |
 | `python3 -I -B tools/worker_report.py` | работник, архитект | същото като `report`, без `aw.py` в командата |
+| `python3 -I -B tools/flow.py stats` | архитект | броячи на потока само за четене от STEPS.md, WORKLOG.md, QUESTIONS.md и AUDIT_LEDGER.md; липсващ източник печата `MISSING <metric>: <reason>` |
 
 Изходни кодове навсякъде: `0` добре, `1` проверка е паднала, `2` грешно извикване или конфигурация. Всеки ред с грешка
 казва и поправката.

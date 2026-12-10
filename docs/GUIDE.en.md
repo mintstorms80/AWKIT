@@ -213,6 +213,7 @@ of `bash tools/gate.sh X` and `aw.py audit X` instead of `bash tools/re_audit.sh
 | `python3 -I -B tools/aw.py modules` | architect | the module registry has no cycle and one owner per file |
 | `OWNS='a/*,b.py' python3 -I -B tools/aw.py audit T-003` | worker, architect | the same as `re_audit.sh` (it only calls this), minus bash; without `OWNS` every changed file shows as outside OWNS |
 | `python3 -I -B tools/worker_report.py` | worker, architect | same as `report`, without `aw.py` in the command |
+| `python3 -I -B tools/flow.py stats` | architect | read-only flow counts from STEPS.md, WORKLOG.md, QUESTIONS.md and AUDIT_LEDGER.md; a missing source prints `MISSING <metric>: <reason>` |
 
 Exit codes everywhere: `0` ok, `1` a check failed, `2` usage or config error. Every error line names its fix.
 

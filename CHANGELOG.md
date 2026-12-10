@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## 2.9.7 - 2026-12-10 (Author: Q-138, Q-139; S-70, S-71, S-82, S-83, S-85, S-90..S-93, S-101, S-103, S-104, S-106, S-115, S-116, S-118..S-122, S-124..S-126)
+- `payload/tools/learn.py`, `selftest.py` (S-91; AUD-113): the learn-signal scan fixes (checks l5-l8; selftest 374 -> 378).
+- `payload/tools/learn.py`, `payload/.hermes/plans/SELF_IMPROVE.md`, `selftest.py` (S-92; AUD-113): the STATUS shapes `learn.py` reads and SELF_IMPROVE.md section 6 (checks l5c, l9-l11; selftest 378 -> 382).
+- `payload/tools/learn.py`, `payload/.hermes/plans/LEARN_ACK.md`, `selftest.py` (S-93; AUD-118): `learn.py` reads LEARN_ACK.md section 10 (checks l12-l14 and more; selftest 382 -> 389).
+- `dev/mutation_probe.py` (S-101; AUD-119): a `--mutants` mode (no selftest delta).
+- `payload/tools/learn.py`, `selftest.py` (S-103; AUD-118): the count regex at `learn.py:241` gets lookarounds (checks l15, l15b, l15c; selftest 389 -> 392).
+- `dev/mutation_probe.py` (S-104; AUD-119): a CRASHED verdict, the old mode judges with `git=True` (no selftest delta).
+- `init_project.py`, `payload/tools/flow.py` (S-70): `flow.py` is a new engine file, `init_project.py` ENGINE_GLOBS lists `tools/flow.py`; `flow.py stats` prints the cards, questions, quality and cost lines (first cut, reworked by S-106; the selftest 392 -> 410 delta is counted under S-106).
+- `payload/tools/flow.py`, `selftest.py` (S-106; AUD-124, AUD-127): AUD rows counted by definition row, `MISSING:` lines, cost as `est_usd`, the percentile and right-size rules (selftest 392 -> 410).
+- `selftest.py` (S-115; AUD-130): pins h9-h11 (selftest 410 -> 413).
+- `payload/tools/flow.py`, `selftest.py` (S-71; AUD-132): `flow.py` forecast and backtest (checks k1-k10; selftest 413 -> 423).
+- `payload/tools/flow.py`, `selftest.py` (S-116; AUD-132): checks k11-k14 (selftest 423 -> 427).
+- `payload/.hermes/prompts/ARCHITECT.md`, `docs/GUIDE.en.md`, `docs/GUIDE.bg.md` (S-118): line 10 of the Architect prompt and one row in each GUIDE name `python3 -I -B tools/flow.py stats` (no selftest delta, 427).
+- `payload/tools/aw.py`, `selftest.py` (S-119): `aw.py audit --check` without a recorded window prints `UNMEASURABLE no recorded window for <ID>` and exits 1 (a2 and a15 edited, a26-a29 new; selftest 427 -> 431).
+- `payload/tools/aw.py`, `selftest.py` (S-90): a red `run_gate` keeps a copy as `gate_output/fail/<stem>.<%Y%m%dT%H%M%S>[-k].txt` (checks s1-s4; selftest 431 -> 435).
+- `payload/tools/flow.py`, `payload/tools/learn.py`, `selftest.py` (S-124): `flow.py` prints `fail_copies=` in its runs line and `learn.py` counts the `gate_output/fail/` copies (h7 edited, h7b and d2_fail new; selftest 435 -> 437).
+- `payload/tools/effort.py`, `selftest.py` (S-82): `effort.py block` refuses a START BLOCK that `cd`s to a drive letter outside the tree, exit 3 (3 checks; selftest 437 -> 440).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-83; P-24): card-lint L50, Plan references (S-83 and S-120 share 6 checks; selftest 440 -> 446).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-120; P-27): card-lint L52, an EXPECT value inside DRY-RUN PROOF (counted with S-83).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-85; P-25): card-lint L51, the GATE count equals the CHAIN `ran=<after>` (3 checks; selftest 446 -> 449).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-121; P-28): card-lint L53, unbalanced code fences or a repeated template H2 (3 checks; selftest 449 -> 452).
+- `setup_project.py`, `selftest.py` (S-122): the PIPELINE and FINISH card model of the generated START_PLAN_PROMPT comes from `kit.env` MODEL_CARDS (1 check; selftest 452 -> 453).
+- `setup_project.py`, `selftest.py` (S-125): the strategist part of the generated prompt names MODEL_PLAN at EFFORT_PLAN (1 check; selftest 453 -> 454).
+- `setup_project.py`, `selftest.py` (S-126; P-31): the route-1 line gets the P-31 accept-scope clause and the FINISH line ends `the launcher passes it, the Author changes nothing by hand` (1 check; selftest 454 -> 455).
+- `init_project.py` (Q-139 a): `ENGINE_GLOBS` lists `.hermes/plans/LEARN_ACK.md`, so `upgrade_project.py` ships the file to a project that lacks it and `init_project.py --check` no longer reports it MISSING after an upgrade (`dev/upgrade_matrix.py` was red `versions=0 failed=30` on every old version without this line; no selftest delta, 455).
+
 ## 2.9.6 - 2026-12-04 (Author: Q-066 A; D-62 = Q-040 A; D-68 = Q-046 A; S-40..S-45, S-50, S-54..S-56, S-61..S-63)
 - `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py`, `dev/card_lint_reference/diff_lint.py` (S-45, AUD-77): card-lint L48 - a numbered command row or a BACKUP command line (S-63, AUD-85) of a ROTE/CENSUS card (WARN for SPEC) without `timeout --signal=KILL <n> ` + a plain command is an ERROR; the diff-lint harness ignores L48 (engine-only rule)
 - `payload/.hermes/plans/TASK_CARD.template.md`, `selftest.py` (S-56, AUD-77): the two BACKUP lines of the card template carry their own `timeout --signal=KILL 120` prefix and the S-43 check pins them too (369 checks, unchanged).

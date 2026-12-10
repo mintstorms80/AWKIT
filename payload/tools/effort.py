@@ -10,6 +10,7 @@ Levels (none minimal low medium high xhigh max ultra): tools/kit.env EFFORT_DEFA
 Line: `EFFORT <level> <who> <rule> <reason>`; --level prints the level only. Exit 0; 2 usage; 3 nothing to run.
 EFFORT_WORKER defaults to ultra: in 12 pilots (6 per level, 2026-11-08) medium finished 5 queues of 6, ultra 6 of 6 (p=1.0: a hint, not proof; CHANGELOG 2.8.0). W3 sits above all 19 cards of three projects (steps 3-9, fenced 117-3254 B, OWNS 1-4).
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -96,6 +97,8 @@ def main(av):
         if cmd == "block":
             m = re.search(r"(?ms)^## START BLOCK[^\n]*\n(`{3,})[^\n]*\n(.*?)\n\1[ \t]*$", t)
             if not m or not out: print("EFFORT none - " + (f"{q.name} has no START BLOCK" if not m else "block needs --out FILE")); return 3
+            bad = next((d for d in re.findall(r'cd (?:/d )?"([^"]+)"', m.group(2)) if re.match(r"[A-Za-z]:[/\\]", d) and os.path.normcase(os.path.normpath(d)) != os.path.normcase(os.path.normpath(ROOT))), None)  # S-82: a drive-letter cd of another tree would move the worker there
+            if bad: print(f'EFFORT none - {q.name}: START BLOCK cd "{bad}" is not this tree ({ROOT})'); return 3
             Path(out).write_bytes((m.group(2).replace("\r\n", "\n") + "\n").encode("utf-8")); print(f"BLOCK {q.name} -> {out} ({len(m.group(2))} chars)"); return 0
         res = [judge_card(i, lo, hi, wk) for i in (todo or ids)]; top = max(range(len(res)), key=lambda k: LEVELS.index(res[k][0]))
         return say(res[top][0], "worker", res[top][1], f"queue {q.name}, {len(todo or ids)} card(s), hardest {(todo or ids)[top]}: {res[top][2]}")

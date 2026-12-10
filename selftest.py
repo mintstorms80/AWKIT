@@ -1352,16 +1352,29 @@ def section_gaps_mod2(work: Path):
           and "QUESTIONS.md" not in out, out)
 
     a = fx("d2_txt_scan")
+    put(a, "tools/kit.env", "FAIL_REGEX=(?m)^FAILED \n")
     for n in ("g1", "g2", "g3"):
-        put(a, ".hermes/plans/gate_output/" + n + ".txt", "the build timed out\n")
+        put(a, ".hermes/plans/gate_output/" + n + ".txt", "$ x\nFAILED (failures=1)\nthe build timed out\n")
     rc_a, o_a = lrn(a)
     b = fx("d2_md_prose")
     put(b, ".hermes/plans/WORKLOG.md", "\n".join(["we deferred it", "we deferred it again", "deferred once more"]) + "\n")
     rc_b, o_b = lrn(b)
     # kills learn.py:49 row 34 (the suffix test == -> !=: .txt drops to marker lines only, .md prose starts being scanned)
-    check("learn.py: every line of a gate_output .txt is scanned while a register .md only gives its #/|/-/* lines -> three 'timed out' lines fire recurring-timeout and three undashed 'deferred' prose lines stay silent (a flipped suffix test keeps both quiet / makes them fire)",
-          rc_a == 0 and "recurring-timeout | 3 hits, e.g. g1.txt:1, g2.txt:1, g3.txt:1" in o_a
+    check("learn.py: every line of a red run file (`$ ` header + FAIL_REGEX) is scanned while a register .md only gives its #/|/-/* lines -> three 'timed out' lines fire recurring-timeout and three undashed 'deferred' prose lines stay silent (a flipped suffix test keeps both quiet / makes them fire)",
+          rc_a == 0 and "recurring-timeout | 3 hits, e.g. g1.txt:3, g2.txt:3, g3.txt:3" in o_a
           and rc_b == 0 and "recurring-deferral" not in o_b, o_a + o_b)
+
+    # S-124 (PLAN 57): kills learn.py without the fail/ read (2 hits per file read from 1 file = 2 hits, silent), without the content twin (6 hits, not 4), through rglob (6 hits)
+    a = fx("d2_fail")
+    put(a, "tools/kit.env", "FAIL_REGEX=(?m)^FAILED \n")
+    run1 = "$ x\nFAILED (failures=1)\nthe build timed out\nthe step timed out\n"
+    run2 = "$ x\nFAILED (failures=2)\nthe build timed out\nthe step timed out\n"
+    put(a, ".hermes/plans/gate_output/g.txt", run2)
+    put(a, ".hermes/plans/gate_output/fail/g.20261207T010101.txt", run1)
+    put(a, ".hermes/plans/gate_output/fail/g.20261207T010102.txt", run2)
+    rc_f, o_f = lrn(a)
+    check("learn.py: a red g.txt and two red copies in gate_output/fail/ (the newest equal to g.txt) are TWO runs -> recurring-timeout `4 hits` (copies not read: 2 hits, silent; no content twin or an rglob: 6 hits)",
+          rc_f == 0 and "recurring-timeout | 4 hits, e.g. " in o_f and "6 hits" not in o_f, o_f)
 
     # ================= learn.py: --write =================
     a = fx("d2_write1")
@@ -2196,6 +2209,17 @@ def section_upgrade(work):
     check("p2 setup_project.py installs START_PLAN.cmd, UPGRADE_KIT.cmd and .hermes/START_PLAN_PROMPT.md (which forbids writing cards/queues and points to START_ARCHITECT.cmd)",
           rc_sp == 0 and (SP / "START_PLAN.cmd").is_file() and (SP / "UPGRADE_KIT.cmd").is_file()
           and spp.is_file() and "Never write cards, queues" in spp_txt and "START_ARCHITECT.cmd" in spp_txt, (rc_sp, spp_txt[:200]))
+    check("S-122 setup_project.py: the generated START_PLAN_PROMPT.md names the card model as MODEL_CARDS from tools/kit.env on both lines (PIPELINE and /model line), no `CARD ENGINEER = claude-opus-5-5`, no `/model line = ` with claude-opus-5-5, no hard-coded model",
+          rc_sp == 0 and "CARD ENGINEER = claude-opus-5-5" not in spp_txt and "/model line = `claude-opus-5-5" not in spp_txt
+          and "CARD ENGINEER = `tools/kit.env` MODEL_CARDS at EFFORT_DEFAULT/EFFORT_HARD" in spp_txt and "/model line = `<tools/kit.env MODEL_CARDS> " in spp_txt, ascii(spp_txt[spp_txt.find("PIPELINE"):][:260]))
+    spp_lines = [l for l in spp_txt.splitlines() if l.startswith(("PIPELINE:", "FINISH:"))]
+    check("S-125 setup_project.py: the generated START_PLAN_PROMPT.md PIPELINE line names the strategist as MODEL_PLAN at EFFORT_PLAN from tools/kit.env, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
+          rc_sp == 0 and len(spp_lines) == 2 and "STRATEGIST = you, `tools/kit.env` MODEL_PLAN at EFFORT_PLAN" in spp_lines[0]
+          and not any("claude-" in l for l in spp_lines), ascii(spp_lines))
+    spp_r1 = [l for l in spp_txt.splitlines() if l.startswith("1. QUEUE DONE")]
+    check("S-126 setup_project.py: the generated START_PLAN_PROMPT.md route-1 line holds the P-31 accept-scope clause (`audit <ID> --check`, `P-31`), the FINISH line holds `the launcher passes it`, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
+          rc_sp == 0 and len(spp_r1) == 1 and "audit <ID> --check" in spp_r1[0] and "P-31" in spp_r1[0]
+          and len(spp_lines) == 2 and "the launcher passes it" in spp_lines[1] and not any("claude-" in l for l in spp_lines), ascii(spp_r1 + spp_lines[1:]))
 
     # p1: start_plan.cmd passes -m from MODEL_PLAN, and when empty falls back to default model
     fbin = work / "fakebin_plan"
@@ -2290,6 +2314,104 @@ def section_learn(work):
           "LEARN SUGGEST open-severe | 1 CRIT/HIGH OPEN: AUD-02, AUDIT_LEDGER.md:2 |" in o_4a and "ledger-backlog" not in o_4a
           and "LEARN SUGGEST ledger-backlog | 8 OPEN findings |" in o_4b, (o_4a, o_4b))
 
+    FAILRX = next(x for x in (KIT / "payload/tools/kit.env").read_text(encoding="utf-8").splitlines() if x.startswith("FAIL_REGEX="))
+
+    def lp(name, runs=(), ledger=None, regex=True):
+        # S-91 fixture: a proj() whose kit.env carries the kit's own FAIL_REGEX line; runs = (file name, text) pairs
+        p = proj(name)
+        if regex:
+            with open(p / "tools/kit.env", "a", encoding="utf-8", newline="\n") as f:
+                f.write(FAILRX + "\n")
+        (p / ".hermes/plans/gate_output").mkdir(parents=True, exist_ok=True)
+        for fn, tx in runs:
+            (p / ".hermes/plans/gate_output" / fn).write_text(tx, encoding="utf-8", newline="\n")
+        if ledger is not None:
+            (p / ".hermes/plans/AUDIT_LEDGER.md").write_text(ledger, encoding="utf-8", newline="\n")
+        return p
+    RED, GREEN = "$ x\nFAILED (failures=1)\n", "$ x\nOK\n"
+    o5a = learn(lp("pfx", [("a.txt", RED + 3 * "timeout --signal=KILL 60 python3 t.py\n")]))[1]
+    o5b = learn(lp("tmo", [("a.txt", RED + 3 * "timed out after 60 s\n")]))[1]
+    check("l5 learn.py (S-91): in a red run file 3 lines `timeout --signal=KILL 60 python3 t.py` (the LAW-3 prefix) give no recurring-timeout, 3 lines `timed out after 60 s` give `recurring-timeout | 3 hits`",
+          "recurring-timeout" not in o5a and "LEARN SUGGEST recurring-timeout | 3 hits," in o5b, (o5a, o5b))
+    o6a = learn(lp("nohdr", [("a.txt", "FAILED (failures=1)\n" + 3 * "x outside OWNS\n")]))[1]
+    o6b = learn(lp("green", [("a.txt", GREEN + 3 * "x outside OWNS\n")]))[1]
+    o6c = learn(lp("red", [("a.txt", RED + 3 * "x outside OWNS\n")]))[1]
+    check("l6 learn.py (S-91): 3 `x outside OWNS` lines are silent in a gate_output .txt without a `$ ` header and in a green run file, and give `recurring-out-of-OWNS | 3 hits` in a red run file",
+          "out-of-OWNS" not in o6a + o6b and "LEARN SUGGEST recurring-out-of-OWNS | 3 hits," in o6c, (o6a, o6b, o6c))
+    L = "- x outside OWNS\n"
+    o7a = learn(lp("blk", ledger="### 2026-01-01 RE-AUDIT after T-1\n" + 3 * L))[1]
+    o7b = learn(lp("blk2", ledger="### 2026-01-01 RE-AUDIT after T-1\n" + 2 * L + "### 2026-01-02 notes\n" + 3 * L))[1]
+    o7c = learn(lp("sug", ledger="### 2026-01-02 notes\n" + 3 * "- LEARN SUGGEST recurring-x | 3 hits, e.g. x outside OWNS\n"))[1]
+    o7d = learn(lp("pass", [("a.txt", RED + 3 * "PASS outside OWNS\n")]))[1]
+    check("l7 learn.py (S-91): ledger lines under a `### ... RE-AUDIT` heading, lines holding `LEARN SUGGEST`, and `PASS` lines of a red run file are not mined; the block ends at the next `### ` heading (3 lines under `### notes` fire with 3 hits, the 2 inside the block are not counted)",
+          "out-of-OWNS" not in o7a + o7c + o7d and "LEARN SUGGEST recurring-out-of-OWNS | 3 hits," in o7b, (o7a, o7b, o7c, o7d))
+    blind = work / "lrn_blind"
+    blind.mkdir(parents=True, exist_ok=True)
+    rc8, o8 = learn(blind)
+    check("l8 learn.py (S-91): a root without .hermes/plans prints `LEARN BLIND` as the last line and exits 3, never `LEARN OK`",
+          rc8 == 3 and o8.strip().splitlines()[-1].startswith("LEARN BLIND ") and "LEARN OK" not in o8, (rc8, o8))
+
+    o5c = learn(lp("pfxtmo", [("a.txt", RED + 3 * "timeout --signal=KILL 60 python3 t.py: timed out after 60 s\n")]))[1]
+    check("l5c learn.py (S-92): 3 red-run lines `timeout --signal=KILL 60 python3 t.py: timed out after 60 s` still give `recurring-timeout | 3 hits` (the LAW-3 prefix is stripped, the words stay)",
+          "LEARN SUGGEST recurring-timeout | 3 hits," in o5c, o5c)
+    o9 = learn(lp("st9", ledger="AUD-01 | HIGH | a | OPEN\n- STATUS AUD-01 2026-01-02: FIXED (x)\n"))[1]
+    check("l9 learn.py (S-92): the dated shape `STATUS AUD-01 2026-01-02: FIXED` closes the finding -> no open-severe",
+          "open-severe" not in o9, o9)
+    o10 = learn(lp("st10", ledger="AUD-02 | HIGH | b | OPEN\n| AUD-02 | HIGH | b | see above |\n"))[1]
+    check("l10 learn.py (S-92): a later table-shaped line does not overwrite the first row's status -> open-severe names AUD-02",
+          "LEARN SUGGEST open-severe | 1 CRIT/HIGH OPEN: AUD-02, AUDIT_LEDGER.md:1 |" in o10, o10)
+    o11 = learn(lp("st11", ledger="AUD-03 | HIGH | c\n- STATUS AUD-04 / AUD-05 2026-01-02: FIXED\n"))[1]
+    u11 = next((x for x in o11.splitlines() if x.startswith("LEARN SUGGEST status-unreadable |")), "")
+    check("l11 learn.py (S-92): a finding without a status and a combined `STATUS AUD-04 / AUD-05` line give ONE status-unreadable naming AUD-03 and citing AUDIT_LEDGER.md:2; AUD-03 is not open-severe",
+          "AUD-03" in u11 and "AUDIT_LEDGER.md:2" in u11 and "open-severe" not in o11, o11)
+    check("l9b learn.py (S-93): the l9 ledger (a row, then `STATUS AUD-01 2026-01-02: FIXED`) gives no status-unreadable",
+          "status-unreadable" not in o9, o9)
+    o11b = learn(lp("st11b", ledger="- STATUS AUD-09 2026-01-02: OPEN\n"))[1]
+    check("l11b learn.py (S-93): a well-shaped STATUS line for an id with no finding row creates no finding: no open-severe, no status-unreadable, last line `LEARN OK`",
+          "open-severe" not in o11b and "status-unreadable" not in o11b and o11b.strip().splitlines()[-1] == "LEARN OK", o11b)
+
+    def ak(p, rows=(), wl=""):
+        # S-93 fixture: LEARN_ACK.md with the given table rows and an optional WORKLOG.md
+        (p / ".hermes/plans/LEARN_ACK.md").write_text("| Key | Hits | Date | Reason |\n|---|---|---|---|\n" + "".join(r + "\n" for r in rows), encoding="utf-8", newline="\n")
+        if wl:
+            (p / ".hermes/plans/WORKLOG.md").write_text(wl, encoding="utf-8", newline="\n")
+        return p
+    OW = "| recurring-out-of-OWNS | 3 | 2026-01-01 | x |"
+    l12a = learn(ak(lp("ak12a", [("a.txt", RED + 5 * "x outside OWNS\n")]), [OW]))[1]
+    l12c = learn(ak(lp("ak12c", [("a.txt", RED + 6 * "x outside OWNS\n")]), [OW]))[1]
+    check("l12 learn.py (S-93): a row `| recurring-out-of-OWNS | 3 |` hides the family at 5 hits (5 < 3 + 3): a line starting `LEARN ACKED 1 unreadable=0 (LEARN_ACK.md)`, no suggestion, last line `LEARN OK`; at 6 hits it returns, last line `LEARN SUGGEST 1`, no ACKED line",
+          "recurring-out-of-OWNS" not in l12a and any(x.startswith("LEARN ACKED 1 unreadable=0 (LEARN_ACK.md)") for x in l12a.splitlines())
+          and l12a.strip().splitlines()[-1] == "LEARN OK"
+          and "LEARN SUGGEST recurring-out-of-OWNS | 6 hits," in l12c and "LEARN ACKED" not in l12c and l12c.strip().splitlines()[-1] == "LEARN SUGGEST 1", (l12a, l12c))
+    l12d = learn(ak(lp("ak12d", [("a.txt", RED + 3 * "x outside OWNS\n")]), ["| recurring-out | 3 | 2026-01-01 | x |"]))[1]
+    check("l12b learn.py (S-93): a row keyed `recurring-out` (a prefix of the kind) hides nothing: `recurring-out-of-OWNS | 3 hits` stays, no LEARN ACKED line",
+          "LEARN SUGGEST recurring-out-of-OWNS | 3 hits," in l12d and "LEARN ACKED" not in l12d, l12d)
+    W9 = "".join(f"## {c} | 2026-01-01 | FAIL | x\n" for c in ("CHK-9", "CHK-9", "CHK-2", "CHK-2"))
+    l13a = learn(ak(lp("ak13", []), ["| unstable-card CHK-9 | 2 | 2026-01-01 | x |"], W9))[1]
+    check("l13 learn.py (S-93): a row `| unstable-card CHK-9 | 2 |` hides CHK-9 (count 2 from the evidence, not 9 from the id) and leaves CHK-2 shown; one hidden, last line `LEARN SUGGEST 1`",
+          "unstable-card | CHK-9:" not in l13a and "LEARN SUGGEST unstable-card | CHK-2: 2 FAIL/STOP" in l13a
+          and "LEARN ACKED 1 unreadable=0 (LEARN_ACK.md)" in l13a and l13a.strip().splitlines()[-1] == "LEARN SUGGEST 1", l13a)
+    W7 = "".join(f"## CHK-7 | 2026-01-01 | FAIL | x\n" for _ in range(2))
+    l13b = learn(ak(lp("ak13b", []), ["| unstable-card CHK-7 | 2 | 2026-01-01 | x |", "| unstable-card CHK-7 | two | 2026-01-01 | x |"], W7))[1]
+    check("l13b learn.py (S-93): the LAST row of a key decides: a valid row then a row with Hits `two` shows CHK-7 and prints `LEARN ACKED 0 unreadable=1 (LEARN_ACK.md)`",
+          "LEARN SUGGEST unstable-card | CHK-7: 2 FAIL/STOP" in l13b and "LEARN ACKED 0 unreadable=1 (LEARN_ACK.md)" in l13b, l13b)
+    W1 = "".join("## CHK-1 | 2026-01-01 | FAIL | x\n" for _ in range(2))
+    l14 = learn(ak(lp("ak14", [("a.txt", RED + 3 * "x outside OWNS\n")]), ["| recurring-out-of-OWNS | two | 2026-01-01 | x |", "| unstable-card CHK-1 | 2 | 2026-01-01 |  |"], W1))[1]
+    check("l14 learn.py (S-93): a row with Hits `two` and a row with an empty Reason hide nothing and count 2 unreadable: `recurring-out-of-OWNS | 3 hits` and `unstable-card | CHK-1` stay, `LEARN ACKED 0 unreadable=2 (LEARN_ACK.md)`, last line `LEARN SUGGEST 2` (the ACKED line does not start with `LEARN SUGGEST`)",
+          "LEARN SUGGEST recurring-out-of-OWNS | 3 hits," in l14 and "LEARN ACKED 0 unreadable=2 (LEARN_ACK.md)" in l14.splitlines()
+          and "LEARN SUGGEST unstable-card | CHK-1: 2 FAIL/STOP" in l14
+          and l14.strip().splitlines()[-1] == "LEARN SUGGEST 2" and sum(x.startswith("LEARN SUGGEST ") for x in l14.splitlines()) == 3, l14)
+    MET = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]
+    l15 = learn(ak(proj("ak15", proposals=[("P-01", "2026-01-01", "PROPOSED")], metrics=MET), ["| stale-proposal P-01 | 1 | 2026-01-01 | x |"]))[1]
+    check("l15 learn.py (S-103): a row `| stale-proposal P-01 | 1 |` hides the proposal (count 1 + 3 > 3 from the evidence, not 2026 from the date): no line starts `LEARN SUGGEST stale-proposal`, a line starts `LEARN ACKED 1 unreadable=0 (LEARN_ACK.md)`",
+          not any(x.startswith("LEARN SUGGEST stale-proposal") for x in l15.splitlines()) and any(x.startswith("LEARN ACKED 1 unreadable=0 (LEARN_ACK.md)") for x in l15.splitlines()), l15)
+    l15b = learn(ak(proj("ak15b", proposals=[("P-01", "2026-01-01", "PROPOSED")], metrics=MET), ["| stale-proposal P-01 | 0 | 2026-01-01 | x |"]))[1]
+    check("l15b learn.py (S-103): the same project with Hits `0` shows `LEARN SUGGEST stale-proposal | P-01` and no LEARN ACKED line (3 < 0 + 3 is false)",
+          any(x.startswith("LEARN SUGGEST stale-proposal | P-01") for x in l15b.splitlines()) and "LEARN ACKED" not in l15b, l15b)
+    l15c = learn(ak(proj("ak15c", kit_home=kit.as_posix()), ["| kit-behind | 0 | 2026-01-01 | x |"]))[1]
+    check("l15c learn.py (S-103): a `kit-behind` row hides nothing (its evidence `2.8.4 < 2.9.0` holds no standalone count): `LEARN SUGGEST kit-behind | .aw/KIT_VERSION 2.8.4 < 2.9.0` stays, no LEARN ACKED line",
+          "LEARN SUGGEST kit-behind | .aw/KIT_VERSION 2.8.4 < 2.9.0" in l15c and "LEARN ACKED" not in l15c, l15c)
+
     def tree_sha(p):
         h = hashlib.sha256()
         for f in sorted(x for x in p.rglob("*") if x.is_file()):
@@ -2310,6 +2432,282 @@ def section_learn(work):
           "SKIP lrn_hc no tools/learn.py" in out and "Traceback" not in r.stderr, (out, r.stderr))
     check("h4 harvest.py: the last line is `HARVEST projects=2 suggestions=3 families=2 cross_project=1`",
           bool(out) and out[-1] == "HARVEST projects=2 suggestions=3 families=2 cross_project=1", out[-3:])
+
+
+def section_flow(work):
+    """M-23 (2.9.7): tools/flow.py stats prints measured flow numbers from the registers, MISSING when a source is absent (f1-f5)."""
+    FLW, py = KIT / "payload/tools/flow.py", sys.executable
+
+    def mk(name, files):
+        p = work / f"flow_{name}"
+        for rel, txt in files.items():
+            (p / ".hermes/plans" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (p / ".hermes/plans" / rel).write_text(txt, encoding="utf-8", newline="\n")
+        (p / ".hermes/plans").mkdir(parents=True, exist_ok=True)
+        return p
+
+    def flow(p, *extra, first="stats"):
+        r = subprocess.run([py, "-I", "-B", str(FLW), *([first] if first else []), str(p), *extra], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        return r.returncode, r.stdout
+
+    row = lambda s, d, e: f"| {s} | {d} | {e} | M-01 | x |\n"
+    full = mk("full", {
+        "STEPS.md": "".join([row("S-01", "2026-01-01", "PLANNED"), row("S-02", "2026-01-01", "PLANNED"), row("S-03", "2026-01-02", "PLANNED"), row("S-01", "2026-01-03", "ACCEPTED"),
+                             row("S-03", "2026-01-04", "OBSOLETE"), row("S-04", "2026-01-04", "PLANNED"), row("S-04", "2026-01-05", "BLOCKED")]),
+        "MODULES.md": "| ID | Module | Purpose | OWNS | Depends | Wave | Gate | Decides | Status |\n|---|---|---|---|---|---|---|---|---|\n"
+                      + "".join(f"| {m} | a | p | f | - | W-1 | g | architect | {s} |\n" for m, s in (("M-01", "ACTIVE"), ("M-02", "PLANNED"), ("M-03", "DONE"))),
+        "WORKLOG.md": "".join(f"## {i} | 2026-01-01T{t}:00+00:00 | {r} | x\n" for i, t, r in (("T-001", "10:00", "FAIL"), ("T-001", "10:30", "PASS"), ("T-002", "11:00", "PASS"), ("T-003", "12:00", "STOP"))),
+        "backups/task-start.d/T-002.json": '{"t0": "2026-01-01T10:50:00+0000"}\n',
+        "QUESTIONS.md": "## Q-001 | 2026-01-01T09:00:00+0000 | OPEN\nANSWER Q-001 2026-01-03 a (x)\n## Q-002 | 2026-01-02T09:00:00+0000 | OPEN\n",
+    })
+    rc, o = flow(full, "--today", "2026-01-03")
+    check("f1 flow.py: STEPS/MODULES/WORKLOG/QUESTIONS fixture prints the measured steps, cards and questions lines (last row of a step wins; fail = FAIL+STOP; fpy by first row; cycle from task-start.d t0) and ends FLOW OK",
+          rc == 0 and "FLOW steps total=4 accepted=1 open=1 blocked=1 obsolete=1 pct=33.3 unsized_modules=1\n" in o
+          and "FLOW cards rows=4 fail=2 fpy=0.33 cycle_p50_min=10.0\n" in o and "FLOW questions open=1 latency_p50_days=2\n" in o and o.endswith("FLOW OK\n"), o)
+    rc, o = flow(mk("empty", {}))
+    check("f2 flow.py: a project with no register prints MISSING <metric>: <reason> for steps, cards and questions, no FLOW <metric> line, exit 0, last line FLOW OK (no value invented)",
+          rc == 0 and all(f"MISSING {m}: no " in o for m in ("steps", "cards", "questions")) and "FLOW steps" not in o and "FLOW cards" not in o and o.endswith("FLOW OK\n"), o)
+    rc, o = flow(mk("zero", {"STEPS.md": row("S-01", "2026-01-01", "OBSOLETE"), "WORKLOG.md": "## T-001 | 2026-01-01T10:00:00+00:00 | PASS | x\n", "QUESTIONS.md": "## Q-001 | 2026-01-01T09:00:00+0000 | OPEN\n"}))
+    check("f3 flow.py: zero denominators print n/a or UNMEASURED, never 0 (pct with only OBSOLETE steps, latency with no answered question, cycle with no task-start record)",
+          "pct=n/a" in o and "latency_p50_days=n/a" in o and "cycle_p50_min=UNMEASURED" in o and "unsized_modules=n/a" in o and "MISSING unsized_modules: no MODULES.md" in o, o)
+    before = sorted(q.relative_to(full).as_posix() for q in full.rglob("*") if q.is_file())
+    rc, o = flow(full, "--write")
+    after = sorted(q.relative_to(full).as_posix() for q in full.rglob("*") if q.is_file())
+    fl = (full / ".hermes/plans/FLOW_latest.md").read_text(encoding="utf-8") if (full / ".hermes/plans/FLOW_latest.md").is_file() else ""
+    check("f4 flow.py --write: creates only .hermes/plans/FLOW_latest.md (generated header, same lines as stdout); every other file is untouched",
+          rc == 0 and sorted(set(after) - set(before)) == [".hermes/plans/FLOW_latest.md"] and set(before) <= set(after)
+          and fl.startswith("<!-- WRITER: tools/flow.py | GENERATED:") and fl.endswith(o), (after, fl[:80]))
+    rc, o = flow(full, first=None)
+    check("f5 flow.py: without the stats word it prints usage and exits 2", rc == 2 and o.startswith("usage: flow.py stats"), (rc, o))
+    import sqlite3
+    ledger = "- AUD-01 | HIGH | a | OPEN\n- AUD-02 | MED | b | OPEN\n- AUD-03 | CRIT | c | OPEN\n- AUD-04 | LOW | d | FIXED\n- AUD-05 | LOW | e |\n### 2026-01-02 STATUS AUD-03 FIXED | g\n"
+    fbk = "## 2026-01-01 | F-01 | a | OPEN\n## 2026-01-01 | F-02 | b | AUTOMATED\n## 2026-01-02 | F-03 | c | OPEN\n## 2026-01-03 | status F-03 | APPLIED\n"
+    rc, o = flow(mk("qual", {"AUDIT_LEDGER.md": ledger, "ARCHITECT_FEEDBACK.md": fbk}))
+    rc2, o2 = flow(full)
+    check("g1 flow.py quality (PLAN 32.2): open findings by severity from the defining row only (a STATUS line is a candidate pair, never an override), a defining row without a status is counted in aud_nostatus, F-NNN open/automated counts; no ledger file -> MISSING quality, no line",
+          "FLOW quality aud_open_def=1/1/1/0 aud_nostatus=1 aud_candidates=1/1 f_open=1 f_automated=1\n" in o and "MISSING aud_def" not in o
+          and "MISSING quality: no AUDIT_LEDGER.md or ARCHITECT_FEEDBACK.md" in o2 and "FLOW quality" not in o2, (o, o2))
+
+    def db(name, rows):
+        p = work / f"flow_{name}.db"
+        con = sqlite3.connect(p)
+        con.execute("create table sessions (input_tokens integer, output_tokens integer, cache_read_tokens integer, estimated_cost_usd real, cost_source text, actual_cost_usd real)")
+        con.executemany("insert into sessions values (?, ?, 0, ?, ?, ?)", rows)
+        con.commit()
+        con.close()
+        return p
+
+    a, b, n = db("a", [(100, 50, None, None, None), (10, 5, None, None, None)]), db("b", [(1, 2, 0.5, "official_docs_snapshot", None), (3, 4, 0.25, "official_docs_snapshot", None)]), db("n", [(None, None, None, None, None)])
+    rc, o = flow(full, "--db", f"a={a}", "--db", f"b={b}", "--db", f"n={n}", "--db", f"gone={work / 'no.db'}")
+    rc2, o2 = flow(full)
+    check("g2 flow.py cost: tokens = input + output per --db; est_usd only over priced rows (PLAN 47.6), unpriced rows are named in a MISSING line; a file that is absent or holds no token counts is MISSING, never 0; no --db -> MISSING cost",
+          "FLOW cost a tokens=165\n" in o and "MISSING cost a: 2 sessions unpriced" in o and "FLOW cost b tokens=10 est_usd=0.75 sources=official_docs_snapshot:2\n" in o and "MISSING cost b" not in o
+          and "MISSING cost n: no session row with token counts" in o and "MISSING cost gone: no such file" in o and "FLOW cost n" not in o and "MISSING cost: no --db given" in o2, (o, o2))
+    rc, o = flow(full, "--today", "2026-01-05")
+    rc2, o2 = flow(full, "--today", "2026-01-04")
+    check("g3 flow.py author-wait: a question open more than 2 days at --today is an ACTION and the last line counts it (FLOW ACTIONS 1); at exactly 2 days it is silent and the last line is FLOW OK",
+          "FLOW ACTION author-wait Q-002 open 3 days\n" in o and o.endswith("FLOW ACTIONS 1\n") and "author-wait" not in o2 and o2.endswith("FLOW OK\n"), (o, o2))
+    import datetime as _dt
+    d0 = _dt.date(2026, 2, 1)
+    dd = lambda k: (d0 + _dt.timedelta(days=k)).isoformat()
+    sr = [f"| S-{k:02d} | {dd(k)} | PLANNED | M-01 | x |\n" for k in range(1, 16)] + [f"| S-{k:02d} | {dd(k + (1 if k <= 4 else 10))} | ACCEPTED | M-01 | x |\n" for k in range(1, 8)]
+    sr0 = [f"| S-01 | {dd(1)} | PLANNED | M-01 | x |\n", f"| S-01 | {dd(1)} | ACCEPTED | M-01 | x |\n"]
+    rc, o = flow(mk("grow", {"STEPS.md": "".join(sr)}))
+    rc2, o2 = flow(mk("zero_lead", {"STEPS.md": "".join(sr0)}))
+    check("g4 flow.py scope-growth and right-size: 15 planned days with 7 accepted steps (lead 1,1,1,1,10,10,10) fire both ACTIONs with their measured numbers; lead p50 of 0 days prints right-size n/a, retro accepts are excluded, fewer than 14 active days is MISSING scope-growth",
+          "FLOW ACTION scope-growth arrival_p50=1 >= acceptance_p50=0 over 17 active days\n" in o and "FLOW ACTION right-size lead_p85=10 / lead_p50=1 days over 7 accepted steps (retro accepts excluded)\n" in o and o.endswith("FLOW ACTIONS 2\n")
+          and "FLOW right-size n/a (p50 0) over 1 accepted steps" in o2 and "MISSING scope-growth: 1 active days < 14" in o2 and "ACTION" not in o2, (o, o2))
+    wlg = "".join(f"## T-{k:03d} | 2026-01-01T10:00:00+00:00 | {'FAIL' if k in (10, 11, 12) else 'PASS'} | x\n" for k in range(1, 13))
+    kd = work / "flow_kit"
+    (kd / "p").mkdir(parents=True, exist_ok=True)
+    (kd / "selftest.py").write_text('BUDGETS = [\n    ("p/A.md", 100), ("p/B.md", 100),\n]\n', encoding="utf-8", newline="\n")
+    (kd / "p/A.md").write_text("x" * 99, encoding="utf-8", newline="")
+    (kd / "p/B.md").write_text("x" * 98, encoding="utf-8", newline="")
+    rc, o = flow(mk("cq", {"WORKLOG.md": wlg}), "--selftest", str(kd / "selftest.py"))
+    rc2, o2 = flow(mk("cq2", {"WORKLOG.md": wlg[:wlg.index("## T-003")]}))
+    check("g5 flow.py card-quality and prompt-budget: 7 PASS of the last 10 card ids is an ACTION (fpy=0.70), a prompt at 99 of 100 chars is an ACTION and 98 of 100 is not, no --selftest is MISSING prompt-budget, fewer than 10 card ids is MISSING card-quality",
+          "FLOW ACTION card-quality fpy=0.70 over the last 10 card ids\n" in o and "FLOW ACTION prompt-budget p/A.md 99/100 chars\n" in o and "p/B.md" not in o and o.endswith("FLOW ACTIONS 2\n")
+          and "MISSING prompt-budget: no --selftest <path> given" in o2 and "MISSING card-quality: 2 card ids < 10" in o2, (o, o2))
+
+    # h: S-106 (PLAN 32.2 / 32.4 / 33.2 / 47.6) - the rules the g checks above did not pin
+    def steps(leads, ev=None):
+        return "".join(f"| S-{k:02d} | {dd(1)} | PLANNED | M-01 | x |\n| S-{k:02d} | {dd(1 + L)} | ACCEPTED | M-01 | {(ev or {}).get(k, 'x')} |\n" for k, L in enumerate(leads, 1))
+
+    rc, o4 = flow(mk("h1a", {"STEPS.md": steps([0, 1, 2, 3])}))
+    rc, o6 = flow(mk("h1b", {"STEPS.md": steps([0, 1, 2, 3, 4, 5])}))
+    check("h1 flow.py percentile (PLAN 32.4): p(q) = sorted[min(n-1, round(q*(n-1)))], half to even: leads [0,1,2,3] give p50/p85 2/3, [0,1,2,3,4,5] give 2/4 (round(2.5) = 2, not 3); the rule is named once as `FLOW rule pct=round-half-even(q*(n-1))`",
+          "FLOW lead_time all p50/p85=2/3 over 4 excluding_retro p50/p85=2/3 over 4 (0 retro accepts excluded)\n" in o4 and "FLOW lead_time all p50/p85=2/4 over 6" in o6
+          and o4.count("FLOW rule pct=round-half-even(q*(n-1))\n") == 1, (o4, o6))
+    rc, o = flow(mk("h2", {"STEPS.md": "".join(f"| S-{k:02d} | {dd(k)} | PLANNED | M-01 | x |\n| S-{k:02d} | {dd(k)} | ACCEPTED | M-01 | x |\n" for k in range(1, 15))}))
+    check("h2 flow.py scope-growth: arrival p50 equal to acceptance p50 over 14 active days fires (>=), with the p50 of PLAN 32.4",
+          "FLOW ACTION scope-growth arrival_p50=1 >= acceptance_p50=1 over 14 active days\n" in o and o.endswith("FLOW ACTIONS 1\n"), o)
+    rc, o3 = flow(mk("h3a", {"STEPS.md": steps([1, 1, 1, 1, 3, 3, 3])}))
+    rc, o35 = flow(mk("h3b", {"STEPS.md": steps([2, 2, 2, 2, 7, 7, 7])}))
+    check("h3 flow.py right-size: p85/p50 exactly 3 (3/1) is silent, 3.5 (7/2) fires with its numbers",
+          "ACTION right-size" not in o3 and "FLOW ACTION right-size lead_p85=7 / lead_p50=2 days over 7 accepted steps (retro accepts excluded)\n" in o35, (o3, o35))
+    w8 = "".join(f"## T-{k:03d} | 2026-01-01T10:00:00+00:00 | {'FAIL' if k in (10, 11) else 'PASS'} | x\n" for k in range(1, 13))
+    rc, o = flow(mk("h4", {"WORKLOG.md": w8}))
+    rc2, o2 = flow(mk("h4b", {"WORKLOG.md": w8.replace("T-009 | 2026-01-01T10:00:00+00:00 | PASS", "T-009 | 2026-01-01T10:00:00+00:00 | FAIL")}))
+    check("h4 flow.py card-quality: 8 first-PASS of the last 10 card ids (fpy 0.80) is silent, 7 of 10 (0.70, the next value a 10-id window can give) fires",
+          "card-quality" not in o and "FLOW ACTION card-quality fpy=0.70 over the last 10 card ids\n" in o2, (o, o2))
+    led5 = "- AUD-01 | HIGH | a | OPEN\n### 2026-01-02 AUD-02 | MED | b | OPEN\n| AUD-03 | LOW | c | AUTHOR |\n### 2026-01-03 AUD-04 heading without a pipe\nSTATUS AUD-01 FIXED\nAUD-05 | CRIT | learn-style row without a dash | OPEN\n"
+    rc, o = flow(mk("h5", {"AUDIT_LEDGER.md": led5, "ARCHITECT_FEEDBACK.md": "## 2026-01-01 | F-01 | a | APPLIED\n"}))
+    check("h5 flow.py quality shapes (PLAN 32.2): dash, dated-heading and table rows define a finding (severity/status read after the matched prefix); a heading with no pipe and a learn-style row without `- ` define nothing and are named in MISSING aud_def; a STATUS line is counted as a candidate pair and never overrides the defining status",
+          "FLOW quality aud_open_def=0/1/1/0 aud_nostatus=0 aud_candidates=2/2 f_open=0 f_automated=0\n" in o and "MISSING aud_def: no definition row (2 ids: AUD-04, AUD-05)\n" in o, o)
+    ret = "### ARCH-ACCEPT 2026-01-01 retro S-01 S-02\n### ARCH-ACCEPT 2026-01-02 after T-001\n"
+    ev6 = {1: "AUDIT_LEDGER.md:1", 2: "AUDIT_LEDGER.md:1", 3: "AUDIT_LEDGER.md:2", 4: "AUDIT_LEDGER.md:2"}
+    rc, o = flow(mk("h6", {"STEPS.md": steps([5, 6, 0, 0], ev6), "AUDIT_LEDGER.md": ret}))
+    check("h6 flow.py right-size (PLAN 32.2 marker, 33.2): accepts whose cited ledger line has `###`, `ARCH-ACCEPT`, `retro` as words 1, 2, 4 are excluded and counted; clean p50 of 0 prints `right-size n/a (p50 0)` and fires nothing",
+          "FLOW lead_time all p50/p85=5/6 over 4 excluding_retro p50/p85=0/0 over 2 (2 retro accepts excluded)\n" in o and "FLOW right-size n/a (p50 0) over 2 accepted steps\n" in o and "ACTION right-size" not in o, o)
+    pr = mk("h7", {"gate_output/a.txt": "$ x\nOK\n", "gate_output/b.txt": "$ x\nFAILED (failures=1)\n", "gate_output/c.txt": "no header\nFAILED (failures=1)\n"})
+    pn = mk("h7n", {"gate_output/a.txt": "$ x\nOK\n"})
+    (pr / "tools").mkdir(exist_ok=True)
+    (pr / "tools/kit.env").write_text("X=1\nFAIL_REGEX=(?m)^FAILED \nY=2\n", encoding="utf-8", newline="\n")
+    rc, o = flow(pr)
+    rc2, o2 = flow(pn)
+    check("h7 flow.py runs (PLAN 32.2): of the `$ `-headed gate files one red and one green give `red=1`, a file without the header is not a gate file, the regex is read from tools/kit.env at run time; no kit.env -> MISSING runs",
+          "FLOW runs gate_files=2 red=1 fail_copies=0 (lower bound)\n" in o and "MISSING runs: no FAIL_REGEX in tools/kit.env" in o2 and "FLOW runs" not in o2, (o, o2))
+    # S-124 (PLAN 57): kills flow.py fail_copies missing / counted through rglob (gate_files would be 3) / `(lower bound)` dropped / copies counted as runs (red would be 3)
+    pf = mk("h7b", {"gate_output/a.txt": "$ x\nFAILED (failures=1)\n", "gate_output/fail/a.20261207T010101.txt": "$ x\nFAILED (failures=1)\n",
+                    "gate_output/fail/a.20261207T010102.txt": "$ x\nFAILED (failures=1)\n"})
+    (pf / "tools").mkdir(exist_ok=True)
+    (pf / "tools/kit.env").write_text("FAIL_REGEX=(?m)^FAILED \n", encoding="utf-8", newline="\n")
+    rc, o = flow(pf)
+    check("h7b flow.py runs (S-124): one red a.txt plus two copies in gate_output/fail/ -> `gate_files=1 red=1 fail_copies=2 (lower bound)` (copies are neither gate files nor runs, the count is not a total, and the h7 fixture without a fail/ directory printed fail_copies=0)",
+          "FLOW runs gate_files=1 red=1 fail_copies=2 (lower bound)\n" in o, o)
+    h8 = [(10, 5, 1.25, "official_docs_snapshot", None), (1, 1, 9.0, "none", None), (1, 1, None, None, None)]
+    rc, o = flow(full, "--db", f"h={db('h8', h8)}")
+    rc2, o2 = flow(full, "--db", f"h={db('h8b', h8 + [(1, 1, 2.0, 'provider_models_api', 3.5)])}")
+    check("h8 flow.py cost (PLAN 47.6): est_usd sums only rows with an estimate and a cost_source other than none (1.25, not 10.25), MISSING names the unpriced rows (2), the token `cost=` never appears, actual_usd appears only when a row carries one",
+          "FLOW cost h tokens=19 est_usd=1.25 sources=official_docs_snapshot:1\n" in o and "MISSING cost h: 2 sessions unpriced\n" in o and " cost=" not in o and "actual_usd" not in o
+          and "FLOW cost h tokens=21 est_usd=3.25 sources=official_docs_snapshot:1,provider_models_api:1 actual_usd=3.50\n" in o2 and "MISSING cost h: 2 sessions unpriced\n" in o2, (o, o2))
+
+    # h9-h11: S-115 (PLAN 51) - pins of three flow.py rules the h1..h8 checks left open (AUD-130)
+    fb9 = "## 2026-01-01 | F-01 | a | APPLIED\n"
+    rc, o9 = flow(mk("h9", {"AUDIT_LEDGER.md": "- AUD-90 | MED | a | OPEN\n- AUD-90 | LOW | b | FIXED\n", "ARCHITECT_FEEDBACK.md": fb9}))
+    check("h9 flow.py quality (PLAN 32.2): the FIRST defining row of an id wins; AUD-90 defined `MED | OPEN` and later `LOW | FIXED` is counted MED open (0/0/1/0), not LOW fixed",
+          "FLOW quality aud_open_def=0/0/1/0 aud_nostatus=0 " in o9, o9)
+    rc, o10 = flow(mk("h10", {"AUDIT_LEDGER.md": "- AUD-91 | HIGH | a | OPEN | FIXED\n", "ARCHITECT_FEEDBACK.md": fb9}))
+    check("h10 flow.py quality (PLAN 32.2): the FIRST status cell of a defining row wins; AUD-91 holding `OPEN` before `FIXED` is counted HIGH open (0/1/0/0)",
+          "FLOW quality aud_open_def=0/1/0/0 aud_nostatus=0 " in o10, o10)
+    h11 = [(10, 5, 1.25, "official_docs_snapshot", None), (1, 1, 9.0, "none", None)]
+    rc, o11 = flow(full, "--db", f"h={db('h11', h11)}")
+    check("h11 flow.py cost (PLAN 47.6): exactly one unpriced row (cost_source none) beside one priced row prints `MISSING cost h: 1 sessions unpriced` and est_usd counts the priced row only",
+          "FLOW cost h tokens=17 est_usd=1.25 sources=official_docs_snapshot:1\n" in o11 and "MISSING cost h: 1 sessions unpriced\n" in o11, o11)
+
+
+def section_forecast(work):
+    """M-23 (2.9.7, S-71): flow.py forecast prints the Monte-Carlo ETA from the STEPS.md (PLANNED, ACCEPTED) pairs of the last <= 28 active days (k1-k10; every expected value is closed form, independent of the RNG)."""
+    import datetime
+    FLW, py = KIT / "payload/tools/flow.py", sys.executable
+    ids = iter(range(1, 100000))
+
+    def rows(pairs, obs=0, ret=0):
+        out, d0 = [], datetime.date(2026, 1, 1)
+        for i, (p, a) in enumerate(pairs):
+            d = (d0 + datetime.timedelta(days=i)).isoformat()
+            ev = [("PLANNED", "x")] * p + [("ACCEPTED", "AUDIT_LEDGER.md:1" if j < ret else "x") for j in range(a)] + [("OBSOLETE", "x")] * obs
+            out += [f"| S-{next(ids):05d} | {d} | {e} | M-01 | {c} |\n" for e, c in ev]
+        return out
+
+    def fc(name, pairs=None, today=None, extra=(), obs=0, ret=0, ledger=None, order=None, first="forecast"):
+        p = work / f"fc_{name}"
+        (p / ".hermes/plans").mkdir(parents=True, exist_ok=True)
+        if pairs:
+            rs = rows(pairs, obs, ret)
+            (p / ".hermes/plans/STEPS.md").write_text("".join(order(rs) if order else rs), encoding="utf-8", newline="\n")
+        if ledger:
+            (p / ".hermes/plans/AUDIT_LEDGER.md").write_text(ledger, encoding="utf-8", newline="\n")
+        td = today or (datetime.date(2026, 1, 1) + datetime.timedelta(days=len(pairs or [0]) - 1)).isoformat()
+        r = subprocess.run([py, "-I", "-B", str(FLW), first, str(p), "--today", td, *extra], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        return r.returncode, r.stdout
+
+    RULE = "FORECAST rule pct=round-half-even(q*(n-1)) seed=20261204 trials=10000 cap=365 window<=28\n"
+    rc, o = fc("k1", [(1, 2)] * 28)
+    check("k1 flow.py forecast: 28 days each (P=1, A=2) converge in exactly 28 active days (open 28, no draw can differ); frozen scope needs 14; active_ratio 1.00; the first line is the rule line",
+          rc == 0 and o.startswith(RULE) and "FORECAST open=28 pct=66.7 window=28 eta_p50_days=28 eta_p85_days=28 frozen_scope_p85_days=14 diverged=0.00 active_ratio=1.00 " in o and o.endswith("CALIBRATED\n"), o)
+    rc, o = fc("k2", [(2, 1)] * 28)
+    check("k2 flow.py forecast: 28 days each (P=2, A=1) never converge: both etas DIVERGES, diverged=1.00, frozen scope 56 days (open 56 / A 1)",
+          rc == 0 and "FORECAST open=56 pct=33.3 window=28 eta_p50_days=DIVERGES eta_p85_days=DIVERGES frozen_scope_p85_days=56 diverged=1.00 active_ratio=1.00 " in o, o)
+    rc, o = fc("k3", [(4, 4), (1, 1)] * 14)
+    check("k3 flow.py forecast (coupling trap): P and A of a day are ONE draw; days (4,4) and (1,1) never change `open`, so DIVERGES with diverged=1.00 (independent draws of P and A would converge often)",
+          rc == 0 and "FORECAST open=70 " in o and " eta_p50_days=DIVERGES eta_p85_days=DIVERGES " in o and " diverged=1.00 " in o, o)
+    rc, o = fc("k4a", [(1, 1)] * 28, obs=1)
+    rc2, o2 = fc("k4b", [(1, 2)] * 28, ret=1, ledger="### ARCH-ACCEPT 2026-01-01 retro x\n")
+    check("k4 flow.py forecast (OBSOLETE and retro traps): (a) a day (P=1, A=1) plus one OBSOLETE row is still (1,1) -> DIVERGES; (b) a day (P=1, A=2) whose second ACCEPTED row cites a retro ledger line is (1,1) -> DIVERGES",
+          rc == 0 and "FORECAST open=28 " in o and " eta_p50_days=DIVERGES " in o and " diverged=1.00 " in o
+          and rc2 == 0 and "FORECAST open=28 " in o2 and " eta_p50_days=DIVERGES " in o2 and " diverged=1.00 " in o2, (o, o2))
+    mixed = [(2, 1), (0, 2), (1, 1), (3, 0), (1, 3), (0, 1), (2, 2), (1, 0), (0, 3), (1, 2)] * 2
+    rc, o = fc("k5a", mixed)
+    rc2, o2 = fc("k5b", mixed)
+    rc3, o3 = fc("k5c", mixed, order=lambda r: r[::-1])
+    rc4, o4 = fc("k5d", mixed, order=lambda r: r[1::2] + r[::2])
+    check("k5 flow.py forecast: a mixed fixture run twice prints byte-equal stdout, and the same rows written in reversed or interleaved order print the same stdout (fixed seed, sorted window, no hash order)",
+          rc == rc2 == rc3 == rc4 == 0 and "FORECAST open=22 " in o and o == o2 == o3 == o4, (o, o2, o3, o4))
+    rc, o = fc("k6a")
+    rc2, o2 = fc("k6b", [(0, 1)] * 5)
+    rc3, o3 = fc("k6c", [(1, 1)] * 3, extra=("--write",))
+    rc4, o4 = fc("k6d", [(1, 2)] * 3, today="2026-01-05")
+    check("k6 flow.py forecast edges: no STEPS.md -> only `MISSING forecast: ...`, exit 0; open 0 -> every eta 0, diverged 0.00; `forecast --write` -> usage (starts `usage: flow.py stats`), exit 2; 3 active days with --today 2 days later -> span 5, active_ratio 0.60, etas = ceil(d*5/3)",
+          rc == 0 and o == "MISSING forecast: no STEPS.md under .hermes/plans\n"
+          and rc2 == 0 and "FORECAST open=0 pct=100.0 window=5 eta_p50_days=0 eta_p85_days=0 frozen_scope_p85_days=0 diverged=0.00 active_ratio=1.00 " in o2
+          and rc3 == 2 and o3.startswith("usage: flow.py stats")
+          and rc4 == 0 and "FORECAST open=3 pct=66.7 window=3 eta_p50_days=5 eta_p85_days=5 frozen_scope_p85_days=4 diverged=0.00 active_ratio=0.60 " in o4, (o, o2, o3, o4))
+
+
+    # k7-k10: S-71 b - backtest, --backtest, --pace, --client
+    rc, o = fc("k7a", [(1, 2)] * 30)
+    rc2, o2 = fc("k7b", [(1, 2)] * 21)
+    rc3, o3 = fc("k7c", [(1, 2)] * 15)
+    rc4, o4 = fc("k7d", [(1, 2)] * 30, extra=("--backtest",))
+    check("k7 flow.py forecast backtest: 30 days (1,2) -> range(14, 24) = 10 cutoffs, every band 14-14 and every actual 14 -> `BACKTEST cutoffs=10 hit=10 rate=1.00` before the FORECAST line, which ends CALIBRATED; 21 days -> cutoffs=1 UNCALIBRATED; 15 days -> `cutoffs=0 hit=0 rate=n/a` UNCALIBRATED; without --backtest no cutoff line",
+          rc == 0 and o.split("\n")[1] == "BACKTEST cutoffs=10 hit=10 rate=1.00" and o.split("\n")[2].startswith("FORECAST open=") and o.endswith(" CALIBRATED\n") and not o.endswith(" UNCALIBRATED\n") and "BACKTEST cutoff=" not in o
+          and rc2 == 0 and "BACKTEST cutoffs=1 hit=1 rate=1.00\n" in o2 and o2.endswith(" UNCALIBRATED\n")
+          and rc3 == 0 and "BACKTEST cutoffs=0 hit=0 rate=n/a\n" in o3 and o3.endswith(" UNCALIBRATED\n")
+          and rc4 == 0 and o4.count("band=14-14 actual=14 HIT\n") == 10, (o, o2, o3, o4))
+    p8 = work / "fc_k8a"
+    rc, o = fc("k8a", [(1, 0)] * 21)
+    b8 = sorted(q.relative_to(p8).as_posix() for q in p8.rglob("*") if q.is_file())
+    rc, o = fc("k8a", [(1, 0)] * 21, extra=("--pace", "7"))
+    a8 = sorted(q.relative_to(p8).as_posix() for q in p8.rglob("*") if q.is_file())
+    rc2, o2 = fc("k8a", [(1, 0)] * 21, extra=("--pace", "2.5"))
+    bad = [fc("k8a", [(1, 0)] * 21, extra=("--pace", v))[0] for v in ("0", "x", "-3")] + [fc("k8a", [(1, 0)] * 21, extra=("--pace", "7", "--client"))[0], fc("k8a", [(1, 0)] * 21, extra=("--pace", "7"), first="stats")[0]]
+    check("k8 flow.py forecast --pace: open 21 at --pace 7 prints only `FORECAST ASSUMED pace=7 per week open=21 eta_days=21` (2.5 -> ceil(147/2.5) = 59) and writes no file; --pace 0, x, -3, `--pace 7 --client` and `stats --pace 7` -> usage, exit 2",
+          rc == 0 and o == "FORECAST ASSUMED pace=7 per week open=21 eta_days=21\n" and a8 == b8
+          and rc2 == 0 and o2 == "FORECAST ASSUMED pace=2.5 per week open=21 eta_days=59\n" and bad == [2] * 5, (o, o2, bad, b8, a8))
+    p9 = work / "fc_k9"
+    fc("k9", [(1, 2)] * 28)
+    b9 = sorted(q.relative_to(p9).as_posix() for q in p9.rglob("*") if q.is_file())
+    rc, o = fc("k9", [(1, 2)] * 28, extra=("--client",))
+    a9 = sorted(q.relative_to(p9).as_posix() for q in p9.rglob("*") if q.is_file())
+    f9 = p9 / ".hermes/plans/FORECAST_latest.md"
+    t9 = f9.read_text(encoding="utf-8") if f9.is_file() else ""
+    check("k9 flow.py forecast --client: creates only .hermes/plans/FORECAST_latest.md (generated header; measurement date 2026-01-28 is the only date; pct 66.7; range 28-28; `Calibration: CALIBRATED`); every other file untouched",
+          rc == 0 and sorted(set(a9) - set(b9)) == [".hermes/plans/FORECAST_latest.md"] and set(b9) <= set(a9)
+          and t9.startswith("<!-- WRITER: tools/flow.py forecast --client | GENERATED: never edit by hand (LAW-10) -->\n") and re.findall(r"\d{4}-\d\d-\d\d", t9) == ["2026-01-28"]
+          and "Measurement date: 2026-01-28\n" in t9 and ": 66.7\n" in t9 and "calendar days: 28-28\n" in t9 and "Calibration: CALIBRATED\n" in t9, (a9, ascii(t9)))
+    rc, o = fc("k10", [(1, 2)] * 20 + [(1, 0)] * 10, extra=("--backtest",))
+    cl = [x for x in o.split("\n") if x.startswith("BACKTEST cutoff=")]
+    m10 = re.search(r"^BACKTEST cutoffs=(\d+) hit=(\d+) ", o, re.M)
+    check("k10 flow.py forecast --backtest: one `BACKTEST cutoff=<date> band=<lo>-<hi> actual=<n> HIT|MISS` line per cutoff (10), their HIT count equals hit=; cutoff 2026-01-15 (days 14-19 accept 2, day 20 accepts 0) is `band=14-14 actual=12 MISS`, cutoff 2026-01-16 is `actual=10 MISS`",
+          rc == 0 and len(cl) == 10 and bool(m10) and m10.group(1) == "10" and all(x.endswith((" HIT", " MISS")) for x in cl) and sum(x.endswith(" HIT") for x in cl) == int(m10.group(2))
+          and cl[0] == "BACKTEST cutoff=2026-01-15 band=14-14 actual=12 MISS" and cl[1] == "BACKTEST cutoff=2026-01-16 band=14-14 actual=10 MISS", o)
+
+    # k11-k14: S-116 - pins of the PLAN 53.3 rules (AUD-132): calibration threshold, history window, band percentile, diverged sort + RNG golden
+    rc, o = fc("k11", [(1, 2)] * 27 + [(1, 0)] * 3, today="2026-02-01")
+    check("k11 flow.py forecast calibration boundary: 27 days (1,2) then 3 days (1,0) -> `BACKTEST cutoffs=10 hit=7 rate=0.70` and the FORECAST line ends CALIBRATED (hit * 10 >= 7 * cutoffs holds at exactly 70 percent)",
+          rc == 0 and "BACKTEST cutoffs=10 hit=7 rate=0.70\n" in o and o.endswith(" CALIBRATED\n") and not o.endswith(" UNCALIBRATED\n"), o)
+    rc, o = fc("k12", [(1, 0)] * 3 + [(1, 2)] * 37, today="2026-02-11", extra=("--backtest",))
+    cl12 = [x for x in o.split("\n") if x.startswith("BACKTEST cutoff=")]
+    check("k12 flow.py forecast backtest history window: 3 days (1,0) then 37 days (1,2) -> the last three cutoffs (2026-02-01, -02, -03) see only the last 28 days (no A=0 day), so each is `band=14-14 actual=14 HIT`",
+          rc == 0 and cl12[-3:] == ["BACKTEST cutoff=2026-02-01 band=14-14 actual=14 HIT", "BACKTEST cutoff=2026-02-02 band=14-14 actual=14 HIT", "BACKTEST cutoff=2026-02-03 band=14-14 actual=14 HIT"], o)
+    rc, o = fc("k13", [(1, 0)] * 5 + [(1, 2)] * 30, today="2026-02-06", extra=("--backtest",))
+    check("k13 flow.py forecast backtest band percentile: 5 days (1,0) then 30 days (1,2) -> cutoff 2026-01-29 prints `band=10-14 actual=14 HIT` (lower band edge is the 15th percentile of 10000 seven-day sums)",
+          rc == 0 and "BACKTEST cutoff=2026-01-29 band=10-14 actual=14 HIT\n" in o, o)
+    rc, o = fc("k14", [(2, 1), (0, 2), (1, 1), (3, 0), (1, 3), (0, 1), (2, 2), (1, 0), (0, 3), (1, 2), (5, 1), (0, 4)] * 4, today="2026-02-19")
+    check("k14 flow.py forecast RNG golden: a 48-day mixed fixture prints `BACKTEST cutoffs=28 hit=28 rate=1.00` and the exact FORECAST line (eta_p50 147, eta_p85 231, frozen scope 43, diverged=0.01 - a diverged run sorts last, not first - CALIBRATED); fixed seed, draw order and one generator per simulation",
+          rc == 0 and "BACKTEST cutoffs=28 hit=28 rate=1.00\n" in o
+          and "FORECAST open=64 pct=55.6 window=28 eta_p50_days=147 eta_p85_days=231 frozen_scope_p85_days=43 diverged=0.01 active_ratio=0.93 CALIBRATED\n" in o, o)
 
 
 def section_lint_git(work):
@@ -2367,7 +2765,7 @@ def section_audit_rerun(work):
     check("a1 audit --check (S-08): after the worker's `audit T-050` (1 RE-AUDIT block) the re-run gives rc 0 `AUDIT PASS`, leaves AUDIT_LEDGER.md, .aw/ledger.json and audit-T-050.txt byte-identical and writes gate_output/audit-check-T-050.txt",
           rc0 == 0 and before[0].count(b"### RE-AUDIT ") == 1 and rc1 == 0 and out1.strip().splitlines()[-1:] == ["AUDIT PASS"]
           and [p.read_bytes() for p in keep] == before and (ap / "gate_output/audit-check-T-050.txt").is_file(), (out0, out1))
-    if (ap / "backups/task-start.d").is_dir(): (ap / "backups/task-start.d").rename(ap / "backups/task-start.d.off")  # S-35: a2 stays on the legacy path
+    (ap / "backups/task-start.d/T-050.end.json").write_text("{}\n", encoding="utf-8", newline="\n")  # S-119: an empty end record = window open (S-55), judged start -> now
     (ap / "AUDIT_LEDGER.md").write_bytes(before[0] + b"- AUD-99 | LOW | rogue line | OPEN\n")
     rc2, out2 = aw(A, "audit", "T-050", "--check", env={"OWNS": "src/a.py"})
     check("a2 audit --check (S-08): one more line after the RE-AUDIT block (`- AUD-99 | LOW | rogue line | OPEN`, no new heading) stays a write outside OWNS: rc 1, `AUDIT FAIL`, `OUT .hermes/plans/AUDIT_LEDGER.md`",
@@ -2462,7 +2860,6 @@ def section_audit_rerun(work):
             s15 = (V / k15).lstat(); d15["files"][k15] = [s15.st_size, s15.st_mtime_ns]  # what a <= 2.9.4 start recorded
         rec15.write_text(json.dumps(d15, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     put(V, "src/a.py", "x = 1\n"); put(V, "tools/zz.py", "z = 1\n")
-    (V / ".hermes/plans/backups/task-start.d").rename(V / ".hermes/plans/backups/task-start.d.off")
     rcV, outV = aw(V, "audit", "T-050", "--check", env=O)
     outsV = [ln.split(None, 1)[1] for ln in outV.splitlines() if ln.startswith("    OUT ")]
     check("a15 legacy snapshot (S-41): old graphify-out/ and rtk/ keys (record written as by <= 2.9.4) are dropped before comparing; real OUT tools/zz.py remains visible and the cache files stay on disk",
@@ -2542,6 +2939,21 @@ print(json.dumps([x for x in rows if x[1] == "L99"]))
     aw(Z, "start", "T-051"); rcZ, outZ = aw(Z, "audit", "T-050", env=O)
     check("a25 card record (S-55): a non-check `audit T-050` while .aw/task-start is T-051 prints the task-start NOTE and fails, but no `CARD-CHANGED` line for an untouched card",
           "CARD-CHANGED" not in outZ and ".aw/task-start is 'T-051', not 'T-050'" in outZ and rcZ == 1, outZ)
+    UM = "UNMEASURABLE no recorded window for T-050"
+    N = proj("auditnowin26"); (N / ".hermes/plans/backups/task-start.d/T-050.json").unlink(); rcN, outN = aw(N, "audit", "T-050", "--check", env=O)
+    check("a26 no window (S-119, P-22): `audit T-050 --check` with .aw/task-start = T-050 but no task-start.d record prints exactly the one UNMEASURABLE line, rc 1, no `OWNS` text (mutant: `rec = cs or start_rec()` fallback kept)",
+          rcN == 1 and outN.strip().splitlines() == [UM] and "OWNS" not in outN, outN)
+    M = proj("auditnowin27"); aw(M, "audit", "T-050", env=O); mp27 = M / ".hermes/plans/backups/task-start.d/T-050.end.json"
+    d27 = _json.loads(mp27.read_text(encoding="utf-8")); d27["start_t0"] = "x"; mp27.write_text(_json.dumps(d27), encoding="utf-8", newline="\n")
+    rcM, outM = aw(M, "audit", "T-050", "--check", env=O)
+    check("a27 end record of another window (S-119): an end.json whose start_t0 differs from the start's t0 prints the same one line, rc 1 (mutant: the start_t0 comparison dropped)",
+          rcM == 1 and outM.strip().splitlines() == [UM], outM)
+    R = proj("auditnowin28"); put(R, "src/a.py", "x = 2\n"); rcR, outR = aw(R, "audit", "T-050", "--check", env=O)
+    check("a28 empty end record (S-119, S-55): a restarted/open window (end.json = {}) is judged start -> now as before: no UNMEASURABLE, OWNS ok, rc 0, `AUDIT PASS` (mutant: an empty end treated as a mismatch)",
+          rcR == 0 and "UNMEASURABLE" not in outR and outR.strip().splitlines()[-1:] == ["AUDIT PASS"], outR)
+    S = proj("auditnowin29"); aw(S, "audit", "T-050", env=O); rcS, outS = aw(S, "audit", "T-050", "--check", env=O)
+    check("a29 recorded window (S-119): after the closing `audit T-050` the re-run prints no UNMEASURABLE line, `OWNS ok`, rc 0, `AUDIT PASS` (mutant: the line printed after the OWNS lines or for every --check)",
+          rcS == 0 and "UNMEASURABLE" not in outS and "OWNS ok" in outS and outS.strip().splitlines()[-1:] == ["AUDIT PASS"], outS)
 
 
 def section_engine(work):
@@ -2941,6 +3353,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as _fx3:
         _r = Path(_fx3)
         (_r / ".githooks").mkdir()
+        (_r / ".hermes/plans").mkdir(parents=True)
         (_r / ".githooks/pre-commit").write_text("#!/usr/bin/env bash\n", encoding="utf-8", newline="")
         (_r / ".git").mkdir()
         (_r / ".git/config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8", newline="")
@@ -3083,6 +3496,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as _st:
         _p = Path(_st)
         (_p / ".aw").mkdir()
+        (_p / ".hermes/plans").mkdir(parents=True)
         (_p / "a.py").write_text("x = 1\n", encoding="utf-8", newline="")
         _gi = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
         sh(_gi + ["init", "-q"], cwd=_st)
@@ -3273,6 +3687,74 @@ Architect: no re-baseline; ratchet rises once to the queue `final=`.
     check("RED: card-lint L48 refuses a bare BACKUP command line of a ROTE card, on the exact line", rc == 1 and "LINT ERROR L48 line " in out and out.count("L48") == 1 and "errors=1" in out, out)
     (C / "T-046.md").write_text(good_card.replace("T-020", "T-046"), encoding="utf-8", newline="")
 
+    # S-83 L50 / S-120 L52 (PLAN 1778-1788, 3141-3151): the plan fixture lives in P (saved and restored), the cards are removed after the checks
+    PLF = P / ".hermes/plans/PLAN_latest.md"; plb = PLF.read_bytes() if PLF.is_file() else None
+    PLF.write_text("# PLAN fx\n### S-90 step\nfiller\nsee S-90 again\nEXPECT S-90 gate = 61\nS-90b is another step\nS-9 other\n", encoding="utf-8", newline="")
+    EXL = "EXPECT S-90 gate = 61"
+    def l5(nm, refs, line1="S-90 add a parser guard test", lane="ROTE", proof=None, fence=False):
+        t = good_card.replace("T-020", nm).replace("add a parser guard test", line1).replace("Lane: ROTE", "Lane: " + lane)
+        if refs: t = t.replace("\n\n## OWNS", "\n\nPlan refs: " + refs + "\n\n## OWNS")
+        if fence: t = t.replace("\n\n## OWNS", "\n\n```\n" + EXL + "\n```\n\n## OWNS")
+        if proof is not None: t += "\n## DRY-RUN PROOF\n```\n" + proof + "\n```\n"
+        (C / f"{nm}.md").write_text(t, encoding="utf-8", newline="")
+        rc_, out_ = aw(P, "card-lint", nm); return rc_, out_, t.split("\n").index("Plan refs: " + refs) + 1 if refs else 1
+    ra, oa, ka = l5("T-061", "2,4"); rb, ob, kb = l5("T-062", None); rc3, oc3, kc = l5("T-063", None, proof="Plan refs: 2,4,5")
+    check("RED: card-lint L50 (S-83): a card whose line 1 names S-90 must cite every PLAN line naming it (whole token: S-90b and S-9 lines do not count): a partial `Plan refs:` -> ERROR on that line naming the missing 5; no line -> ERROR at line 1 naming 2,4,5; a `Plan refs:` inside DRY-RUN PROOF does not count",
+          ra == 1 and f"LINT ERROR L50 line {ka}: Plan refs lacks PLAN_latest.md:5 (lines naming S-90) -> read each line, cite it" in oa
+          and rb == 1 and "LINT ERROR L50 line 1: Plan refs lacks PLAN_latest.md:2,4,5 (lines naming S-90) -> read each line, cite it" in ob
+          and rc3 == 1 and "LINT ERROR L50 line 1: Plan refs lacks PLAN_latest.md:2,4,5 (lines naming S-90)" in oc3, (oa, ob, oc3))
+    r1, o1, _k = l5("T-064", "2,4,5", proof=EXL); r2, o2, _k = l5("T-065", None, line1="add a parser guard test"); r3, o3, _k = l5("T-066", "7", line1="S-9 add a parser guard test")
+    check("card-lint L50 (S-83): a complete `Plan refs: 2,4,5` -> no L50 (CARD-LINT OK errors=0); a line 1 without an S-id -> no L50; `S-9` is not found inside `S-90` -> `Plan refs: 7` is complete",
+          r1 == 0 and "L50" not in o1 and "CARD-LINT OK errors=0" in o1 and r2 == 0 and "L50" not in o2 and r3 == 0 and "L50" not in o3, (o1, o2, o3))
+    rs, os_, _k = l5("T-067", "2,4", lane="SPEC"); rp, op, kp = l5("T-068", "2,4,5,99")
+    check("card-lint L50 (S-83): a SPEC card with a partial `Plan refs:` -> WARN, no ERROR L50 (L48's split); a cited number past the end of PLAN_latest.md (99 of 7 lines) -> WARN `Plan refs cites PLAN_latest.md:99 which names none of S-90`, never accepted silently",
+          "LINT WARN L50 line " in os_ and "LINT ERROR L50" not in os_ and f"LINT WARN L50 line {kp}: Plan refs cites PLAN_latest.md:99 which names none of S-90" in op and "LINT ERROR L50" not in op, (os_, op))
+    ra, oa, ka = l5("T-071", "2,4,5", proof=EXL)
+    check("card-lint L52 (S-120): the cited EXPECT line (PLAN_latest.md:5) appears verbatim inside DRY-RUN PROOF -> no L52", ra == 0 and "L52" not in oa, oa)
+    rb, ob, kb = l5("T-072", "2,4,5", proof="gate = 61"); rc3, oc3, kc = l5("T-073", "2,4,5", fence=True); rd_, od, kd = l5("T-074", "2,4,5", lane="SPEC", proof="x")
+    want = lambda k: f"LINT ERROR L52 line {k}: DRY-RUN PROOF lacks PLAN_latest.md:5 EXPECT line -> copy it verbatim"
+    check("RED: card-lint L52 (S-120): the EXPECT line missing from DRY-RUN PROOF -> ERROR on the Plan refs line; the same line found in a fence OUTSIDE DRY-RUN PROOF does not count; a SPEC card gets an ERROR too (not waivable)",
+          rb == 1 and want(kb) in ob and rc3 == 1 and want(kc) in oc3 and rd_ == 1 and want(kd) in od, (ob, oc3, od))
+    re_, oe, _k = l5("T-075", "2,4", line1="add a parser guard test")
+    check("card-lint L52 (S-120): no EXPECT line cited (`Plan refs: 2,4` on a card without an S-id, no DRY-RUN PROOF) -> no L52", re_ == 0 and "L52" not in oe, oe)
+    for _n in range(61, 76):
+        (C / f"T-0{_n}.md").unlink(missing_ok=True)
+    PLF.write_bytes(plb) if plb is not None else PLF.unlink()
+
+    # S-85 L51 (PLAN 1856-1867, 3153-3154): CHAIN ran=28 +3 -> ran=31 (before 28, after 31); cards T-076..T-078 are removed after the checks
+    def l51(nm, gcount, lane="ROTE"):
+        old = "| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |"
+        assert good_card.count(old) == 1 and good_card.count("ran=3 +0 -> ran=3") == 1 and good_card.count("pre-T-020` | `GATE OK count=3") == 1
+        t = (good_card.replace(old, old.replace("count=3", f"count={gcount}")).replace("ran=3 +0 -> ran=3", "ran=28 +3 -> ran=31")
+             .replace("pre-T-020` | `GATE OK count=3", "pre-T-020` | `GATE OK count=28").replace("T-020", nm).replace("Lane: ROTE", "Lane: " + lane))
+        (C / f"{nm}.md").write_text(t, encoding="utf-8", newline="")
+        rc_, out_ = aw(P, "card-lint", nm); return rc_, out_, t.split("\n").index(old.replace("T-020", nm).replace("count=3", f"count={gcount}")) + 1
+    r1, o1, k1 = l51("T-076", 28); r2, o2, _k = l51("T-077", 31); r3, o3, k3 = l51("T-078", 28, lane="SPEC")
+    check("RED: card-lint L51 (S-85): CHAIN `ran=28 +3 -> ran=31` and a GATE gate.sh row expecting `count=28` -> exactly one ERROR L51 on that row naming 28 and 31 (the PRE-FLIGHT row `count=28` is L15's, not judged twice)",
+          r1 == 1 and f"LINT ERROR L51 line {k1}: GATE count=28 != CHAIN ran=31 -> the gate runs after the card's tests are added" in o1 and o1.count("L51") == 1, o1)
+    check("card-lint L51 (S-85): the same card with the GATE row expecting `count=31` (= ran=<after>) -> no L51", r2 == 0 and "L51" not in o2, o2)
+    check("RED: card-lint L51 (S-85): a SPEC card with the GATE row `count=28` under `ran=28 +3 -> ran=31` -> WARN L51, never ERROR L51 (L48's split)",
+          f"LINT WARN L51 line {k3}: GATE count=28 != CHAIN ran=31" in o3 and "LINT ERROR L51" not in o3, o3)
+    for _n in (76, 77, 78):
+        (C / f"T-0{_n}.md").unlink(missing_ok=True)
+
+    # S-121 L53 (PLAN 3156-3161, P-28): fixture cards T-076..T-078 (removed after the checks); line numbers are computed, not typed
+    def l53(nm, tail):
+        t = good_card.replace("T-020", nm) + tail
+        (C / f"{nm}.md").write_text(t, encoding="utf-8", newline=""); rc_, out_ = aw(P, "card-lint", nm); return rc_, out_, t.split("\n")
+    r1, o1, t1 = l53("T-076", "\n## DRY-RUN PROOF\n```\na\n## DRY-RUN PROOF\n```\nb\n```\n")   # CHK-011's shape: 3 fence lines, the repeated heading sits inside a fence
+    r2, o2, t2 = l53("T-077", "\n## ROLLBACK\nsecond\n")
+    r3, o3, _t3 = l53("T-078", "\n```\n## ROLLBACK\n## GATE\n## ROLLBACK\n```\n")
+    k1 = max(i for i, ln in enumerate(t1, 1) if ln.startswith("```")); k2 = [i for i, ln in enumerate(t2, 1) if ln == "## ROLLBACK"][1]
+    check("RED: card-lint L53 (S-121): a card with 3 lines starting with three backticks (CHK-011's shape) -> exactly one ERROR L53 at the last fence line, naming 3",
+          r1 == 1 and f"LINT ERROR L53 line {k1}: 3 lines start with three backticks (odd) -> the last one, line {k1}, has no partner" in o1 and o1.count("L53") == 1, o1)
+    check("RED: card-lint L53 (S-121): `## ROLLBACK` (a template H2 outside the 12 required ones, so L05 is silent) twice outside fences -> exactly one ERROR L53 at the second one",
+          r2 == 1 and f"LINT ERROR L53 line {k2}: `## ROLLBACK` appears 2 times outside fences (first repeat: line {k2})" in o2 and o2.count("L53") == 1, o2)
+    check("card-lint L53 (S-121): a card whose balanced fence holds the template headings `## ROLLBACK` and `## GATE` (twice) -> CARD-LINT OK, no L53 (fenced lines are not counted)",
+          r3 == 0 and "L53" not in o3 and "CARD-LINT OK errors=0" in o3, o3)
+    for _n in (76, 77, 78):
+        (C / f"T-0{_n}.md").unlink(missing_ok=True)
+
     # ---- queue-check
     (C / "T-028.md").write_text(good_card.replace("T-020", "T-028"), encoding="utf-8", newline="")
     (C / "T-029.md").write_text(good_card.replace("T-020", "T-029").replace("ran=3 +0", "ran=3 +1")
@@ -3370,6 +3852,32 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     check("gate: a label with '/' stays inside gate_output/", not (work / "evil.txt").exists() and not (P.parent / "evil.txt").exists(), out)
     rc, out = aw(P, "gate")
     check("gate: no label -> gate_output/gate.txt", rc == 0 and (P / ".hermes/plans/gate_output/gate.txt").is_file(), out)
+
+    # ---- s1-s4: S-90 (PLAN 57) every red gate run keeps a copy in gate_output/fail/ (never beside <name>.txt: flow.py/learn.py glob gate_output/*.txt)
+    import hashlib
+    FC = new_project(work, "failcopy"); FO = FC / ".hermes/plans/gate_output"; FK = FC / "tools/kit.env"; fke0 = FK.read_text(encoding="utf-8")
+    (FC / "tests/red.py").write_text('import sys\nprint("Ran 3 tests")\nsys.exit(1)\n', encoding="utf-8", newline="")
+    rcg, outg = aw(FC, "gate", "greenlbl")
+    s3a = rcg == 0 and not (FO / "fail").exists()
+    FK.write_text(re.sub(r"(?m)^TEST_CMD=.*$", lambda m: f"TEST_CMD={sys.executable} -I -B tests/red.py", fke0), encoding="utf-8", newline="")
+    (FO / "fail").mkdir(parents=True, exist_ok=True); t_fc = time.time()   # 62 sentinels occupy every `redlbl.<ts>.txt` name of the next minute: a copy must take `-2`, `-3` and never rewrite them
+    for dt in range(-1, 61):
+        (FO / "fail" / f"redlbl.{time.strftime('%Y%m%dT%H%M%S', time.localtime(t_fc + dt))}.txt").write_bytes(b"SENTINEL")
+    rcr1, outr1 = aw(FC, "gate", "redlbl"); rcr2, outr2 = aw(FC, "gate", "redlbl")
+    fcp = sorted((FO / "fail").glob("*.txt"))
+    fh0 = {x.name: hashlib.sha256(x.read_bytes()).hexdigest() for x in fcp}
+    cps = [x for x in fcp if x.read_bytes().startswith(b"$ ")]
+    FK.write_text(fke0, encoding="utf-8", newline="")
+    rcg2, outg2 = aw(FC, "gate", "redlbl")
+    fcq = sorted((FO / "fail").glob("*.txt"))
+    check("s1 S-90 two red gate runs under one label -> exactly 2 new files `redlbl.<ts>-<n>.txt` in gate_output/fail/ (the 62 sentinel names are taken, so `-2` or `-3`), each starting with `$ ` (kills: no copy)",
+          rcr1 == 1 and rcr2 == 1 and len(fcp) == 64 and len(cps) == 2 and all(re.fullmatch(r"redlbl\.\d{8}T\d{6}-\d+\.txt", x.name) for x in cps), (rcr1, rcr2, [x.name for x in fcp][-4:], len(fcp), outr1, outr2))
+    check("s2 S-90 a green run after the red ones -> exit 0, still 64 files in gate_output/fail/, every one byte-for-byte unchanged, the sentinels too (kills: a copy written through write_utf8 / an existing copy rewritten)",
+          rcg2 == 0 and {x.name: hashlib.sha256(x.read_bytes()).hexdigest() for x in fcq} == fh0, (rcg2, len(fcq), outg2))
+    check("s3 S-90 a green run under a new label creates no gate_output/fail/ and no copy of its own (kills: a copy or a mkdir on green)",
+          s3a and not any(x.name.startswith("greenlbl.") for x in fcq), (rcg, [x.name for x in fcq], outg))
+    check("s4 S-90 after the red runs gate_output/*.txt holds exactly greenlbl.txt and redlbl.txt: the copies add no second red file beside <label>.txt (kills: a copy `<label>.FAIL-<ts>.txt` in gate_output/ or through gate_file(label + ...))",
+          sorted(x.name for x in FO.glob("*.txt")) == ["greenlbl.txt", "redlbl.txt"], sorted(x.name for x in FO.glob("*.txt")))
     rc, out = aw(P, "nonsense")
     check("unknown command -> exit 2 with a suggestion, no traceback", rc == 2 and "unknown command" in out and "Traceback" not in out, out)
 
@@ -3528,6 +4036,23 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
           and q3[0] == 3 and q3[1].startswith("EFFORT none - QUEUE_2026-11-08.md: all 2 cards already have a WORKLOG entry") and q3l == (3, "\n"), (q1, q1l, q2, q3, q3l))
     check("effort.py block --out FILE writes exactly the START BLOCK of the queue (UTF-8, LF, Cyrillic intact) and nothing else; exit 3 when nothing is left to run",
           rcb == 0 and blk.is_file() and blk.read_bytes() == (qblock + "\n").encode("utf-8") and rcn == 3 and not (EFD / "never.txt").exists(), (rcb, ob, rcn, on))
+    # S-82 (PLAN 57.3): kills a mismatch that exits 0 / prints no `not this tree` line / writes the out file; only `cd /d` or only plain `cd` matched; no normcase+normpath compare (case or `/` vs `\` -> false refusal); a relative or MSYS cd refused
+    def bq(nm, cdl):
+        qf, of = work / f"effort_fx_{nm}.md", work / f"effort_fx_{nm}.out"
+        qf.write_text("# QUEUE fx\nChain: base=3 | T-055:+0 | final=3\n\n## START BLOCK (paste once)\n```\nROLE: x\nFirst: " + cdl + "; unset PYTHONPATH\nLast line: QUEUE DONE\n```\n", encoding="utf-8", newline="")
+        r_ = eff("block", str(qf), "--out", str(of))
+        return r_[0], r_[1].strip(), of.exists()
+    ER = EFD.resolve()
+    fa, fb = bq("foreign_a", 'cd "Z:/__foreign__/tree"'), bq("foreign_b", 'cd /d "Z:\\__foreign__\\tree"')
+    check("effort.py block (S-82): a START BLOCK whose drive-letter cd (`cd \"..\"` and `cd /d \"..\"`) is another tree -> exit 3, the line `EFFORT none - <queue>: START BLOCK cd \"<path>\" is not this tree (<ROOT>)`, no out file",
+          fa == (3, f'EFFORT none - effort_fx_foreign_a.md: START BLOCK cd "Z:/__foreign__/tree" is not this tree ({ER})', False)
+          and fb == (3, f'EFFORT none - effort_fx_foreign_b.md: START BLOCK cd "Z:\\__foreign__\\tree" is not this tree ({ER})', False), (fa, fb))
+    oa, ob2, oc = bq("own_a", f'cd "{ER.as_posix().upper()}"'), bq("own_b", f'cd /d "{str(ER).lower().replace(chr(92), "/")}/"'), bq("own_c", f'cd "{str(ER).swapcase()}"')
+    check("effort.py block (S-82): this tree's own drive-letter cd in any spelling (upper/lower case, `/` or `\\`, trailing slash) is not refused: exit 0 and the out file written (a raw string compare refuses every project's worker)",
+          all(x[0] == 0 and x[1].startswith("BLOCK ") and x[2] for x in (oa, ob2, oc)), (oa, ob2, oc))
+    ra, rb, rc3 = bq("rel_a", 'cd "sub/dir"'), bq("rel_b", 'cd "/c/Users/__foreign__/tree"'), bq("rel_c", "cd <repo root>")
+    check("effort.py block (S-82): a START BLOCK without a drive-letter cd (relative path, MSYS `/c/...` path, the template's `cd <repo root>`) behaves as before: exit 0 and the out file written",
+          all(x[0] == 0 and x[1].startswith("BLOCK ") and x[2] for x in (ra, rb, rc3)), (ra, rb, rc3))
     put("tools/kit.env", kenv, "w")
     pb12 = (KIT / "payload/.hermes/plans/PLAYBOOK.md").read_text(encoding="utf-8").split("## 12.", 1)[-1]
     envk = (KIT / "payload/tools/kit.env").read_text(encoding="utf-8")
@@ -3606,6 +4131,8 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_shape(work)
     section_upgrade(work)
     section_learn(work)
+    section_flow(work)
+    section_forecast(work)
     section_lint_git(work)
     section_ids(work)
     section_audit_rerun(work)

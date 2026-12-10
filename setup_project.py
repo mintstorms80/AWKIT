@@ -84,11 +84,11 @@ GOAL:       PLAN_latest §1 (new project: IDEA.md) | override: <1-3 lines>
 NOTE:       <Author facts or rulings not yet in DECISIONS.md or AUTHOR_ANSWERS | none>
 OFF-LIMITS: <beyond §1 NOT-TO-DO and .aw/frozen.txt | none>
 
-PIPELINE: STRATEGIST = you, claude-opus-5-5 ultra, START_PLAN.cmd → CARD ENGINEER = claude-opus-5-5 high/medium, START_ARCHITECT.cmd, soul ARCHITECT v2.0: byte-exact cards, dry-runs, card-lint, queue → WORKER = deepseek-v4.1-flash, START_WORKER.cmd: runs cards literally, decides nothing.
+PIPELINE: STRATEGIST = you, `tools/kit.env` MODEL_PLAN at EFFORT_PLAN, START_PLAN.cmd → CARD ENGINEER = `tools/kit.env` MODEL_CARDS at EFFORT_DEFAULT/EFFORT_HARD, START_ARCHITECT.cmd, soul ARCHITECT v2.0: byte-exact cards, dry-runs, card-lint, queue → WORKER = deepseek-v4.1-flash, START_WORKER.cmd: runs cards literally, decides nothing.
 
 ROUTE (by files, first match wins)
 0. `python3 -I -B tools/effort.py stage --plan` before anything else. Above `Session effort:` → ONE line (double-click START_PLAN.cmd again, or `/reasoning <level>` then `Session effort: <level>`) and stop; none stated → say unknown, go on.
-1. QUEUE DONE in WORKLOG newer than the last ARCH-ACCEPT → soul §5 Accept: ratchet ONCE, `ARCH-ACCEPT` in AUDIT_LEDGER §8, one METRICS row. Stop.
+1. QUEUE DONE in WORKLOG newer than the last ARCH-ACCEPT → soul §5 Accept (scope: `OWNS=<card OWNS> python3 -I -B tools/aw.py audit <ID> --check` => `AUDIT PASS`; without the id re_audit's own block reads as out of scope, P-31): ratchet ONCE, `ARCH-ACCEPT` in AUDIT_LEDGER §8, one METRICS row. Stop.
 2. New project (PLAN_latest §1 Goal still `<fill>`):
    a. no QUESTIONNAIRE_*.md → skill plan-ambitious steps 0-2 on IDEA.md → ONE QUESTIONNAIRE_<date>.md from the template: IDEA.md sentences verbatim with line numbers (DECLARED); every elaboration item DECLARED, INFERRED or MISSING; one lettered question per item that changes scope, stack, DoD or money. No plan file. Stop.
    b. a QUESTIONNAIRE with no newer AUTHOR_ANSWERS → list the open questions and stop. Answers typed in chat → record them as typed in AUTHOR_ANSWERS_<date>.md first, then 0, then 3.
@@ -112,7 +112,7 @@ COST: spend where it changes the plan, nowhere else
 - Draft the S-NN list (title, M-NN, order, Depends on) first, write each step once, fix with targeted edits, never rewrites.
 - Ask the Author first only when the answer changes which steps exist. Otherwise plan on [DEFAULT], mark the step BLOCKED(Q-NNN) and file every question in ONE QUESTIONNAIRE.
 
-FINISH: soul Output shape. /model line = `claude-opus-5-5 · double-click START_ARCHITECT.cmd · card S-NN..S-NN (W-n)`. Then stop.
+FINISH: soul Output shape. /model line = `<tools/kit.env MODEL_CARDS> · double-click START_ARCHITECT.cmd · card S-NN..S-NN (W-n)`: read the value from kit.env this session, never a model name from memory or an old hand-off; the launcher passes it, the Author changes nothing by hand. Then stop.
 """
 (target / ".hermes" / "START_PLAN_PROMPT.md").write_text(START_PLAN_PROMPT_TEXT, encoding="utf-8", newline="\n")
 for _src, _dst in (("start_architect.cmd", "START_ARCHITECT.cmd"), ("start_worker.cmd", "START_WORKER.cmd"),
