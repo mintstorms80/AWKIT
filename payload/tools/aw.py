@@ -753,6 +753,7 @@ def cmd_queue_check(pos, fl, kv) -> int:
         if final != base + sum(int(k) for _i, k in items): errs.append(f"final={final} != base+sum(k)={base + sum(int(k) for _i, k in items)}")
         wl = PLANS / "WORKLOG.md"; wtxt = rtext(wl) if wl.is_file() else ""; ids = [i for i, _k in items]
         if len(set(ids)) != len(ids): errs.append("duplicate card id in the Chain -> ids are never reused")
+        errs += [f"{i}: WORKLOG already has a FAIL/STOP entry for this id -> reissue under aw.py next-id T (F-44)" for i in dict.fromkeys(ids) if re.search(rf"^## {re.escape(i)} \|[^|\n]*\| (FAIL|STOP)\b", wtxt, re.M)]  # S-157 (P-40)
         done = {i for i in ids if re.search(rf"^## {re.escape(i)} \|.*(PASS|ACCEPTED)", wtxt, re.M)}; prev = 0
         cards = []
         for cid, ks in items:
@@ -775,14 +776,21 @@ def cmd_queue_check(pos, fl, kv) -> int:
                 shared = [x for x in d["owns"] for y in d2["owns"] if _overlap(x, y)]
                 if shared and cid2 not in d["depends"]:
                     errs.append(f"{cid}: OWNS {shared[0]!r} overlaps earlier {cid2} but Depends does not list it -> dependent/independent becomes guesswork")
-    if not re.search(r"(?m)^QUEUE DONE\s+\d+ PASS\s*/\s*\d+ FAIL\s*/\s*\d+ STOP\s*$", txt):
-        warn.append("no return line `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>` -> the next session cannot grep the outcome")
+    if re.search(r"(?m)^QUEUE DONE\s+\d+ PASS\s*/\s*\d+ FAIL\s*/\s*\d+ STOP\s*$", txt):
+        warn.append(f"{q.name} carries a QUEUE DONE line: the outcome lives in WORKLOG")
     for wv in warn: print("QUEUE-WARN", wv)
     if errs:
         print(f"QUEUE-CHECK FAIL {len(errs)}: " + "; ".join(errs[:6]) + (" ..." if len(errs) > 6 else ""))
         for e in errs[:20]: print("   ", e)
         return 1
-    print(f"QUEUE-CHECK OK chain={base} -> ... -> {final}; after all PASS: ratchet --raise {final} --i-am-architect" if m else "QUEUE-CHECK OK")
+    okl = f"QUEUE-CHECK OK chain={base} -> ... -> {final}; after all PASS: ratchet --raise {final} --i-am-architect" if m else "QUEUE-CHECK OK"
+    # S-155 (P-39): every checks.d judge reads the open cards before the worker does
+    try: ir = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "integrity"], capture_output=True, text=True, errors="replace", timeout=300)
+    except subprocess.TimeoutExpired: print("QUEUE-CHECK FAIL integrity: timeout 300 s"); return 1  # S-157 (AUD-159)
+    il = [x for x in ir.stdout.splitlines() if x.strip()]
+    if ir.returncode != 0:
+        print("QUEUE-CHECK FAIL integrity: " + next((x for x in il if x.startswith("INTEGRITY")), (ir.stderr.strip() or "no output")[:200])); return 1
+    print(okl); print("QUEUE-CHECK integrity: " + (il[-1] if il else "no output"))  # AUD-159: OK only after a green integrity
     return 0
 # ---------------------------------------------------------------- modules
 MOD_HEADER = ["ID", "Module", "Purpose", "OWNS", "Depends", "Wave", "Gate", "Decides", "Status"]

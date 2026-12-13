@@ -366,7 +366,7 @@ After this card `src/a.py` exists, proven by `GATE OK count=3 min=3`.
 ## PRE-FLIGHT
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-050` | `GATE OK count=3 min=3` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh pre-T-050` | `GATE OK count=3 min=3` |
 | 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=0 metrics=0` |
 
 ## BACKUP
@@ -392,8 +392,8 @@ n/a - characterization: the check must pass on the first run
 CHAIN: ran=3 +0 -> ran=3 (MEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-050` | `GATE OK count=3 min=3` |
-| 2 | `timeout --signal=KILL 120 env OWNS='src/a.py' bash tools/re_audit.sh T-050` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh T-050` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 300 env OWNS='src/a.py' bash tools/re_audit.sh T-050` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit
@@ -434,7 +434,7 @@ After this card the page matches the reference screenshot, proven by the executo
 ## PRE-FLIGHT
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-SPEC-050` | `GATE OK count=3 min=3` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh pre-SPEC-050` | `GATE OK count=3 min=3` |
 | 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=0 metrics=0` |
 
 ## BACKUP
@@ -895,6 +895,18 @@ def section_gaps3(work: Path):
     rc2, o2 = queue("QUEUE_g5", "T-064", "T-065")
     check("RED: queue-check: a glob with two wildcards (`src/k*a*z.py`) against `src/kb*.py` -> FAIL in either card order",
           rc1 == 1 and "T-064: OWNS 'src/kb*.py' overlaps earlier T-065" in o1 and rc2 == 1 and "T-065: OWNS 'src/k*a*z.py' overlaps earlier T-064" in o2, o1 + o2)
+    # S-155 (P-39): queue-check runs integrity on the green path
+    QI = new_project(work, "s155qi"); aw(QI, "gate", "baseline"); aw(QI, "ratchet", "--raise", "3", "--i-am-architect")
+    put(QI, ".hermes/plans/cards/T-061.md", LINT_CARD_ROTE.replace("T-050", "T-061")); put(QI, ".aw/checks.d/demo.py", "print('ZERO demo', 0)\n")
+    aw(QI, "integrity", "--write-baseline", "--i-am-architect"); put(QI, ".hermes/plans/cards/QUEUE_i1.md", "# QUEUE\nChain: base=3 | T-061:+0 | final=3\n")
+    rc1, o1 = aw(QI, "queue-check", ".hermes/plans/cards/QUEUE_i1.md")
+    check("queue-check (S-155): green queue and a green judge (`ZERO demo 0`) -> exit 0 and the last line `QUEUE-CHECK integrity: INTEGRITY OK`", rc1 == 0 and o1.strip().splitlines()[-1].startswith("QUEUE-CHECK integrity: INTEGRITY OK"), o1)
+    put(QI, ".hermes/plans/WORKLOG.md", "## T-061 | 2026-12-12T10:00:00+02:00 | FAIL | x\n"); rcf, of = aw(QI, "queue-check", ".hermes/plans/cards/QUEUE_i1.md")
+    check("RED: queue-check (S-157, P-40): a Chain id with a WORKLOG `FAIL` entry -> exit 1, the line names `T-061` and `F-44`, and no `QUEUE-CHECK OK` line", rcf == 1 and "T-061: WORKLOG already has a FAIL/STOP entry" in of and "F-44" in of and "QUEUE-CHECK OK" not in of, of)
+    put(QI, ".hermes/plans/WORKLOG.md", "## T-061 | 2026-12-12T10:00:00+02:00 | PASS | x\n"); rcp, op = aw(QI, "queue-check", ".hermes/plans/cards/QUEUE_i1.md")
+    check("queue-check (S-157, P-40): the same id with a WORKLOG `PASS` entry -> exit 0 and no `F-44` line", rcp == 0 and "F-44" not in op, op)
+    put(QI, ".aw/checks.d/demo.py", "print('ZERO demo', 1)\n"); rc2, o2 = aw(QI, "queue-check", ".hermes/plans/cards/QUEUE_i1.md")
+    check("RED: queue-check (S-155): the same queue with the judge printing `ZERO demo 1` -> exit != 0 and `QUEUE-CHECK FAIL integrity: INTEGRITY FAIL` naming demo", rc2 != 0 and "QUEUE-CHECK FAIL integrity: INTEGRITY FAIL" in o2 and "demo" in o2 and "QUEUE-CHECK OK" not in o2, o2)  # S-157: AUD-159
 
     # ---- card-lint: fence borders, exempt sections, which lines are commands, the line a finding names
     LG = new_project(work, "gaps3lint")
@@ -2216,7 +2228,7 @@ def section_upgrade(work):
     check("S-125 setup_project.py: the generated START_PLAN_PROMPT.md PIPELINE line names the strategist as MODEL_PLAN at EFFORT_PLAN from tools/kit.env, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
           rc_sp == 0 and len(spp_lines) == 2 and "STRATEGIST = you, `tools/kit.env` MODEL_PLAN at EFFORT_PLAN" in spp_lines[0]
           and not any("claude-" in l for l in spp_lines), ascii(spp_lines))
-    spp_r1 = [l for l in spp_txt.splitlines() if l.startswith("1. QUEUE DONE")]
+    spp_r1 = [l for l in spp_txt.splitlines() if l.startswith("1. every Chain id")]
     check("S-126 setup_project.py: the generated START_PLAN_PROMPT.md route-1 line holds the P-31 accept-scope clause (`audit <ID> --check`, `P-31`), the FINISH line holds `the launcher passes it`, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
           rc_sp == 0 and len(spp_r1) == 1 and "audit <ID> --check" in spp_r1[0] and "P-31" in spp_r1[0]
           and len(spp_lines) == 2 and "the launcher passes it" in spp_lines[1] and not any("claude-" in l for l in spp_lines), ascii(spp_r1 + spp_lines[1:]))
@@ -2232,7 +2244,8 @@ def section_upgrade(work):
         e_ = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("AW_")}
         e_.update({"PATH": path_, "AW_FAKE_OUT": str(fout_i)})
         e_.update(extra or {})
-        subprocess.run(["cmd", "/c", "START_PLAN.cmd"], cwd=str(SP), env=e_, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        e_["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
+        subprocess.run(["cmd", "/c", str(SP / "START_PLAN.cmd")], cwd=str(SP), env=e_, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         return fout_i.read_text(encoding="utf-8", errors="replace").strip() if fout_i.exists() else ""
     p_def = run_plan_cmd()
     ke_sp = (SP / "tools/kit.env").read_text(encoding="utf-8")
@@ -3597,7 +3610,7 @@ After this card `src/guard.py` exists and the suite proves it, by `bash tools/ga
 ## PRE-FLIGHT
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-020` | `GATE OK count=3 min=3` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh pre-T-020` | `GATE OK count=3 min=3` |
 | 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK` |
 
 ## BACKUP
@@ -3616,8 +3629,8 @@ n/a - the file is new and has no prior behaviour to fail.
 CHAIN: ran=3 +0 -> ran=3 (MEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |
-| 2 | `timeout --signal=KILL 120 env OWNS='src/guard.py' bash tools/re_audit.sh T-020` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |
+| 2 | `timeout --signal=KILL 300 env OWNS='src/guard.py' bash tools/re_audit.sh T-020` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit, no baseline or ratchet move
@@ -3723,7 +3736,7 @@ Architect: no re-baseline; ratchet rises once to the queue `final=`.
 
     # S-85 L51 (PLAN 1856-1867, 3153-3154): CHAIN ran=28 +3 -> ran=31 (before 28, after 31); cards T-076..T-078 are removed after the checks
     def l51(nm, gcount, lane="ROTE"):
-        old = "| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |"
+        old = "| 1 | `timeout --signal=KILL 590 bash tools/gate.sh T-020` | `GATE OK count=3 min=3` |"
         assert good_card.count(old) == 1 and good_card.count("ran=3 +0 -> ran=3") == 1 and good_card.count("pre-T-020` | `GATE OK count=3") == 1
         t = (good_card.replace(old, old.replace("count=3", f"count={gcount}")).replace("ran=3 +0 -> ran=3", "ran=28 +3 -> ran=31")
              .replace("pre-T-020` | `GATE OK count=3", "pre-T-020` | `GATE OK count=28").replace("T-020", nm).replace("Lane: ROTE", "Lane: " + lane))
@@ -3783,7 +3796,22 @@ Architect: no re-baseline; ratchet rises once to the queue `final=`.
     check("RED: card-lint L57 (S-128): the OWNS bullet `- src/guard.py (NEW)` has text after the path -> exactly one ERROR L57 at that bullet",
           f"LINT ERROR L57 line {k}: OWNS bullet has text after the path ('(NEW)') -> one path per bullet, no comment; NEW goes to the BACKUP `NEW:` line" in o1 and o1.count("L57") == 1, o1)
     check("card-lint L57 (S-128): the bullet `- src/guard.py` alone -> CARD-LINT OK, no L57", r2 == 0 and "L57" not in o2 and "CARD-LINT OK errors=0" in o2, o2)
-    for _n in (76, 77):
+    # S-149 L58/L59 (PLAN 73): heredoc size and row timeouts; fixture cards T-076/T-077 (removed below)
+    def hdn(n): # body of exactly n bytes: lines of 79 chars + LF
+        full, rest = divmod(n, 80); body = ("x" * 79 + "\n") * full + (("x" * (rest - 1) + "\n") if rest else ""); return body
+    h58 = lambda n: (lambda t: t.replace(S1, S1 + "\n\n```bash\ncat > src/guard.py <<'EOF'\n" + hdn(n) + "EOF\n```"))
+    r1, o1, t1 = lx("T-076", h58(4001)); r2, o2, _t2 = lx("T-077", h58(4000)); k = ln_of(t1, "cat > src/guard.py <<")
+    check("RED: card-lint L58 (S-149): a fenced STEPS heredoc whose body is 4001 B -> exactly one ERROR L58 at the opener line", f"LINT ERROR L58 line {k}: heredoc body is 4001 B, over 4000 -> a worker re-types it (F-04, F-46): keep the bytes in a payload file and `cp` it" in o1 and o1.count("L58") == 1, o1)
+    check("card-lint L58 (S-149): the same heredoc at exactly 4000 B -> CARD-LINT OK, no L58", r2 == 0 and "L58" not in o2 and "CARD-LINT OK errors=0" in o2, o2)
+    g59 = "| 1 | `timeout --signal=KILL 590 bash tools/gate.sh pre-T-020` |"; assert good_card.count("| 1 | `timeout --signal=KILL 590 bash tools/gate.sh pre-T-020` |") == 1
+    r1, o1, t1 = lx("T-076", lambda t: t.replace("KILL 590 bash tools/gate.sh pre", "KILL 900 bash tools/gate.sh pre")); r2, o2, _t2 = lx("T-077", lambda t: t.replace("KILL 590 bash tools/gate.sh pre", "KILL 590 bash tools/gate.sh pre")); k = ln_of(t1, g59.replace("590", "900")[:30])
+    check("RED: card-lint L59 (S-149): a PRE-FLIGHT row `timeout --signal=KILL 900 bash tools/gate.sh` -> exactly one ERROR L59 at that row naming 900", f"LINT ERROR L59 line {k}: timeout --signal=KILL 900 is over 590 -> the Hermes foreground limit is 600 s; use 590 at most" in o1 and o1.count("L59") == 1, o1)
+    r3, o3, _t3 = lx("T-078", lambda t: t.replace("KILL 590 bash tools/gate.sh pre", "KILL 120 bash tools/gate.sh pre"))
+    r4, o4, _t4 = lx("T-079", lambda t: t.replace("KILL 590 bash tools/gate.sh pre", "KILL 591 bash tools/gate.sh pre"))
+    r5, o5, _t5 = lx("T-080", lambda t: t.replace("KILL 590 bash tools/gate.sh pre", "KILL 299 bash tools/gate.sh pre"))
+    check("card-lint L59 (S-149): KILL 590 on a gate row -> CARD-LINT OK, no L59; KILL 120 on a gate row -> ERROR L59 `is under 300`", r2 == 0 and "L59" not in o2 and "CARD-LINT OK errors=0" in o2 and "is under 300 on a gate/audit/selftest row" in o3 and o3.count("L59") == 1
+          and "timeout --signal=KILL 591 is over 590" in o4 and o4.count("L59") == 1 and "KILL 299 is under 300 on a gate/audit/selftest row" in o5 and o5.count("L59") == 1, (o2, o3, o4, o5))
+    for _n in (76, 77, 78, 79, 80):
         (C / f"T-0{_n}.md").unlink(missing_ok=True)
 
     # ---- queue-check
@@ -3807,6 +3835,12 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     QF.write_text("Chain: base=3 | T-028:+0 | final=9\n", encoding="utf-8", newline="")
     rc, out = aw(P, "queue-check", str(QF))
     check("RED: queue-check catches final != base+sum(k)", rc == 1 and "!= base+sum(k)" in out, out)
+    QF.write_text("Chain: base=3 | T-028:+0 | final=3\n", encoding="utf-8", newline="")
+    rc, out = aw(P, "queue-check", str(QF))
+    check("queue-check (S-150): a queue without a QUEUE DONE line -> OK and no QUEUE-WARN about it", rc == 0 and "QUEUE-CHECK OK" in out and "QUEUE DONE" not in out, out)
+    QF.write_text("Chain: base=3 | T-028:+0 | final=3\nQUEUE DONE 0 PASS / 0 FAIL / 0 STOP\n", encoding="utf-8", newline="")
+    rc, out = aw(P, "queue-check", str(QF))
+    check("queue-check (S-150): a queue carrying the QUEUE DONE placeholder -> still OK, plus `QUEUE-WARN QUEUE_2026-11-01.md carries a QUEUE DONE line: the outcome lives in WORKLOG`", rc == 0 and "QUEUE-CHECK OK" in out and "QUEUE-WARN QUEUE_2026-11-01.md carries a QUEUE DONE line: the outcome lives in WORKLOG" in out, out)
 
     # ---- modules
     MF = P / ".hermes/plans/MODULES.md"
@@ -4119,7 +4153,8 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
             e_ = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("AW_")}
             e_.update({"PATH": path_, "AW_FAKE_OUT": str(fout), "TEMP": str(ltmp), "TMP": str(ltmp)})
             e_.update(extra or {})
-            r_ = subprocess.run(["cmd", "/c", name], cwd=str(LP2), env=e_, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            e_["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
+            r_ = subprocess.run(["cmd", "/c", str(LP2 / name)], cwd=str(LP2), env=e_, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             q_ = Path(str(fout) + ".query")
             return (fout.read_text(encoding="utf-8", errors="replace").strip() if fout.exists() else None,
                     q_.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip() if q_.exists() else None, (r_.stdout + r_.stderr))

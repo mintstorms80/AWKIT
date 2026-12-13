@@ -27,4 +27,4 @@ Second package: append rows numbered on from the last, extend the Chain line, ch
 Worked example (EXAMPLE numbers, not measured; it must not start with the word Chain, queue-check counts such lines):
     e.g. Chain: base=602 | T-036:+0 T-043:+5 T-044:+6 | final=613
 First `ran=` seen: T-036 602, T-043 602, T-044 607 (= 602+0+5). After all PASS: ratchet --raise 613.
-Return line, the worker's LAST line of the run: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
+No return line in this file: the outcome is the WORKLOG entry of every Chain id (`aw.py report` prints `queue: <name> n/m in WORKLOG`); the worker's chat line stays in WORKER.md

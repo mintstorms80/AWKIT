@@ -447,6 +447,25 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         if d["infence"][i] or not ln.strip().startswith("-"): continue
         body = ln.strip()[1:].strip(); sp = re.search(r"`([^`]+)`", body); rest = body[sp.end():] if sp else body[len(body.split()[0]):] if body.split() else ""
         if rest.strip(): add(sev, "L57", i, f"OWNS bullet has text after the path ({rest.strip()[:40]!r}) -> one path per bullet, no comment; NEW goes to the BACKUP `NEW:` line")
+    for a, b, lang in d["fenced"]:   # L58 (F-04, F-46): a heredoc body over 4000 B is re-typed by a worker; keep the bytes in a payload file and `cp` it
+        if lang not in ("bash", "sh", "shell", "console") or not insec(a, CMD_SECS) or (dr[0] <= a < dr[1]): continue
+        tag = None; opener = 0; size = 0
+        for i in range(a + 1, b):
+            ln = L[i - 1]
+            if tag:
+                if ln.strip() == tag:
+                    if size > 4000: add(sev, "L58", opener, f"heredoc body is {size} B, over 4000 -> a worker re-types it (F-04, F-46): keep the bytes in a payload file and `cp` it")
+                    tag = None
+                else: size += len(ln.encode("utf-8")) + 1
+                continue
+            m = re.search(r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?", ln)
+            if m: tag = m.group(1); opener = i; size = 0
+    for i, ln in enumerate(L, 1):   # L59 (P-38, Q-163.2): the same timeout judge as .aw/checks.d/row_timeouts.py, per card row: KILL <= 590, and gate/re_audit/audit/selftest rows >= 300
+        if not ln.lstrip().startswith("|"): continue
+        for m in re.finditer(r"timeout --signal=KILL (\d+) ([^`]*)", ln):
+            s = int(m.group(1))
+            if s > 590: add(sev, "L59", i, f"timeout --signal=KILL {s} is over 590 -> the Hermes foreground limit is 600 s; use 590 at most")
+            elif s < 300 and re.search(r"\bbash\s+\S*(?:gate|re_audit)\.sh|aw\.py audit|\bpython3\s+(?:-\w+\s+)*\S*selftest\.py", m.group(2)): add(sev, "L59", i, f"timeout --signal=KILL {s} is under 300 on a gate/audit/selftest row -> use 300 to 590")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

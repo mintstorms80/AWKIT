@@ -88,7 +88,7 @@ PIPELINE: STRATEGIST = you, `tools/kit.env` MODEL_PLAN at EFFORT_PLAN, START_PLA
 
 ROUTE (by files, first match wins)
 0. `python3 -I -B tools/effort.py stage --plan` before anything else. Above `Session effort:` → ONE line (double-click START_PLAN.cmd again, or `/reasoning <level>` then `Session effort: <level>`) and stop; none stated → say unknown, go on.
-1. QUEUE DONE in WORKLOG newer than the last ARCH-ACCEPT → soul §5 Accept (scope: `OWNS=<card OWNS> python3 -I -B tools/aw.py audit <ID> --check` => `AUDIT PASS`; without the id re_audit's own block reads as out of scope, P-31): ratchet ONCE, `ARCH-ACCEPT` in AUDIT_LEDGER §8, one METRICS row. Stop.
+1. every Chain id of the newest queue has a WORKLOG entry newer than the last ARCH-ACCEPT (`aw.py report` prints `queue: <name> n/m in WORKLOG`) → soul §5 Accept (scope: `OWNS=<card OWNS> python3 -I -B tools/aw.py audit <ID> --check` => `AUDIT PASS`; without the id re_audit's own block reads as out of scope, P-31): ratchet ONCE, `ARCH-ACCEPT` in AUDIT_LEDGER §8, one METRICS row. Stop.
 2. New project (PLAN_latest §1 Goal still `<fill>`):
    a. no QUESTIONNAIRE_*.md → skill plan-ambitious steps 0-2 on IDEA.md → ONE QUESTIONNAIRE_<date>.md from the template: IDEA.md sentences verbatim with line numbers (DECLARED); every elaboration item DECLARED, INFERRED or MISSING; one lettered question per item that changes scope, stack, DoD or money. No plan file. Stop.
    b. a QUESTIONNAIRE with no newer AUTHOR_ANSWERS → list the open questions and stop. Answers typed in chat → record them as typed in AUTHOR_ANSWERS_<date>.md first, then 0, then 3.

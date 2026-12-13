@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2.9.9 - 2026-12-13 (Author: Q-163, Q-168, Q-171; S-148, S-149, S-150, S-155, S-156, S-157)
+- `selftest.py` (S-148; AUD-157): the launcher checks (START_ARCHITECT.cmd, START_WORKER.cmd, p1) run with `NoDefaultCurrentDirectoryInExePath=1` in their environment, the setting Hermes gives its child processes, so the selftest is green on a Hermes host and elsewhere (no selftest delta; 463).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-149; P-37, D-95): card-lint L58, a heredoc body over 4000 B in a command section (F-04 / F-46, a worker re-types it) (2 checks; selftest 463 -> 465).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-149; P-38, Q-163.2): card-lint L59, `timeout --signal=KILL <s>` over 590 or, on a gate/re_audit/audit/selftest row, under 300 (the `row_timeouts` judge at lint time) (2 checks; selftest 465 -> 467).
+- `payload/tools/aw.py`, `payload/.hermes/plans/cards/QUEUE.template.md`, `setup_project.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-150, S-156; Q-163/D-104, Q-168): `aw.py queue-check` no longer asks for a `QUEUE DONE` return line and warns when one is present (the outcome lives in WORKLOG); the queue template drops the line; the START_PLAN route 1 reads the WORKLOG entries of the newest queue's Chain ids (2 checks; selftest 467 -> 469).
+- `payload/tools/aw.py`, `selftest.py` (S-155; P-39): `aw.py queue-check` runs `aw.py integrity` after its own checks and fails when integrity fails (2 checks; selftest 469 -> 471).
+- `payload/tools/aw.py`, `selftest.py` (S-157; P-40, AUD-159): `aw.py queue-check` refuses a Chain id whose WORKLOG entry is FAIL or STOP (F-44, reissue under `next-id T`), prints `QUEUE-CHECK OK` only after a green integrity, and an integrity timeout is a FAIL (2 checks; selftest 471 -> 473).
+
 ## 2.9.8 - 2026-12-10 (Author: Q-149; S-128)
 - `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-128; PLAN 63.2, 63.6): card-lint L54, a PRE-FLIGHT or STEPS write target that is the `gate_output/<X>.txt` file a `tools/gate.sh <X>` row owns (F-02 / FC-01); the dev/diff_lint check now expects the reference fixture CHK-007, the known F-02 victim, to fire L54 (`fixtures_diff=1`) (2 checks; selftest 455 -> 457).
 - `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-128; PLAN 63.2): card-lint L55, a DRY-RUN PROOF line `INTEGRITY FAIL ...` under a row that expects `INTEGRITY OK` (F-11 / FC-05) (2 checks; selftest 457 -> 459).
