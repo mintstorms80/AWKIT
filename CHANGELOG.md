@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 2.9.10 - 2026-12-17 (Author: Q-178, Q-179, Q-182; S-158, S-164, S-165, S-166, S-167, S-169, S-170)
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-158; P-35, D-111): card-lint L60, a piped command row without `set -o pipefail` (2 checks; selftest 473 -> 475).
+- `payload/tools/cardlint.py`, `selftest.py` (S-164): a bare ``` fence counts as shell in `_cmds` and in card-lint L58, so a heredoc body or a command row outside a ```bash fence is no longer invisible (2 checks; selftest 475 -> 477).
+- `selftest.py` (S-165; AUD-164): the L10 check pins the `_cmds` bare-fence widening at `cardlint.py:155` (1 check; selftest 477 -> 478).
+- `payload/tools/aw.py`, `payload/tools/cardlint.py`, `selftest.py` (S-166; P-41 part 1, D-117): `aw.py dry-run <ID>` runs the card's own command rows in a scratch copy of the project and writes `gate_output/<ID>.dryrun.txt`; its first line `DRY-RUN <ID> ROWS sha=<12 hex> n=<rows>` fingerprints the rows (4 checks; selftest 478 -> 482).
+- `payload/tools/cardlint.py`, `selftest.py` (S-169; AUD-166): `dry-run` removes its scratch copy also when the copy holds read-only files (Windows `.git/objects`), and prints `DRY-RUN WARN scratch copy left: <dir>` when it still cannot (1 check; selftest 482 -> 483).
+- `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `payload/.hermes/plans/TASK_CARD.template.md`, `payload/tools/aw.py`, `selftest.py` (S-167; P-41 part 2, D-117): card-lint L61 (ERROR for a READY/RUNNING card): the `## DRY-RUN PROOF` must carry the `ROWS sha=` that `aw.py dry-run <ID>` prints for the card's CURRENT command rows; the card template gains the line (4 checks; selftest 483 -> 487).
+- `dev/barrier_coverage.py` (S-170; AUD-167): the kit corpus judge ignores the proof-provenance rule L61 when it decides whether a fault fixture was caught (the corpus models content faults, its fixture cards carry no dry-run proof); it prints `PROVENANCE-RULES L61` (no selftest delta; 487).
+- `payload/.hermes/prompts/ARCHITECT.md` (M-27): DRY-RUN DUTY names `aw.py dry-run <ID>` and its `ROWS sha=` line (what L61 checks), and asks a card that changes `payload/tools/cardlint.py` to paste the corpus judge's METRIC/ZERO lines (F-56).
+
 ## 2.9.9 - 2026-12-13 (Author: Q-163, Q-168, Q-171; S-148, S-149, S-150, S-155, S-156, S-157)
 - `selftest.py` (S-148; AUD-157): the launcher checks (START_ARCHITECT.cmd, START_WORKER.cmd, p1) run with `NoDefaultCurrentDirectoryInExePath=1` in their environment, the setting Hermes gives its child processes, so the selftest is green on a Hermes host and elsewhere (no selftest delta; 463).
 - `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-149; P-37, D-95): card-lint L58, a heredoc body over 4000 B in a command section (F-04 / F-46, a worker re-types it) (2 checks; selftest 463 -> 465).

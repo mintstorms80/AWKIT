@@ -140,7 +140,7 @@ MARKERS = [
     ("payload/.hermes/plans/MODULES.md", [r"^\| ID \| Module \| Purpose \| OWNS \| Depends \| Wave \| Gate \| Decides \| Status \|"]),
 ]
 FORBIDDEN_CMDS = {"integrity", "ratchet", "gate", "audit", "doctor", "start", "restore", "backup", "patch", "report", "ask", "answer",
-                  "next-id", "card-lint", "queue-check", "modules", "improve"}
+                  "next-id", "card-lint", "dry-run", "queue-check", "modules", "improve"}
 RE_WR = re.compile(r"worker_report\.py\s+(--[a-z-]+)")
 ENGINE_BUDGET = 1270   # CONTRACT asks ~900; v2.0.1 (17 commands incl. the card linter, a subset of the 46 rules) measured 1226 lines
 
@@ -316,7 +316,7 @@ def section_lint(work: Path):
     pr = subprocess.run([sys.executable, "-B", str(KIT / "dev/card_lint_reference/lint_probe.py"), "selftest"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     check("dev/card_lint_reference: the reference linter passes its own selftest on the published rules (docs/CARD_LINT_RULES.md names it)", pr.returncode == 0 and "SELFTEST PASS" in pr.stdout, (pr.stdout + pr.stderr)[-300:])
     dl = subprocess.run([sys.executable, "-B", str(KIT / "dev/card_lint_reference/diff_lint.py"), str(KIT)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    check("dev/diff_lint: engine card-lint vs the reference = 3 fixtures clean + CHK-007 fires L54 (the known F-02 victim, S-128: its STEPS row 1 writes gate_output/CHK-007.txt and its GATE row 1 runs gate.sh CHK-007), 15 of 39 variants missed", any("DIFF CHK-007" in ln and "fired=['L54']" in ln for ln in dl.stdout.splitlines()) and "fixtures_diff=1 mutants=39 missed=15 " in dl.stdout, dl.stdout[-250:])
+    check("dev/diff_lint: engine card-lint vs the reference = 3 fixtures clean + CHK-007 fires L54 (the known F-02 victim, S-128: its STEPS row 1 writes gate_output/CHK-007.txt and its GATE row 1 runs gate.sh CHK-007; S-158: T-043 and CHK-007 also fire L60 on their unguarded pipe rows, the reference does not implement L60), 15 of 39 variants missed; S-167: T-043, T-044 and CHK-007 also fire L61 (SPEC-002 as a WARN) because no fixture proof carries `ROWS sha=`, the reference does not implement L61", any("DIFF CHK-007" in ln and "fired=['L54', 'L60', 'L61']" in ln for ln in dl.stdout.splitlines()) and any("DIFF T-043" in ln and "fired=['L60', 'L61']" in ln for ln in dl.stdout.splitlines()) and any("DIFF T-044" in ln and "fired=['L61']" in ln for ln in dl.stdout.splitlines()) and "fixtures_diff=3 mutants=39 missed=15 " in dl.stdout, dl.stdout[-250:])
     qt = (KIT / "payload/.hermes/plans/cards/QUEUE.template.md").read_text(encoding="utf-8")
     chain_lines = [ln.strip()[:40] for ln in qt.splitlines() if ln.strip().startswith("Chain:")]
     check("QUEUE.template.md has exactly one Chain: line (queue-check counts indented ones: a worked example made every copy fail)", len(chain_lines) == 1, chain_lines)
@@ -351,6 +351,12 @@ def section_lint(work: Path):
     shutil.rmtree(bad, ignore_errors=True)
 
 
+def pin61(text):
+    """S-167: fixture helper, puts the `ROWS sha=` line of the card's current command rows under its DRY-RUN PROOF heading (card-lint L61)."""
+    if not isinstance(text, str) or "ROWS sha=" in text: return text
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("cardlint_pin61", KIT / "payload/tools/cardlint.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+    return text.replace("## DRY-RUN PROOF\n", "## DRY-RUN PROOF\nDRY-RUN T-050 ROWS sha=" + m.dry_sha(m.parse_card(text)) + " n=0\n", 1)
 LINT_CARD_ROTE = """# T-050 - probe
 Status: READY | Lane: ROTE | Depends: - | Module: - | Author decisions needed: none
 
@@ -377,7 +383,7 @@ NEW: src/a.py
 | # | Action | Expected |
 |---|---|---|
 | 1 | write `src/a.py` (block below) | `file exists` |
-| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `1` |
+| 2 | `timeout --signal=KILL 30 bash -o pipefail -c 'python3 -c "print(1)" | tail -1'` | `1` |
 
 ```bash
 cat > src/a.py <<'EOF'
@@ -638,7 +644,7 @@ def section_gaps(work: Path):
     aw(LG, "ratchet", "--raise", "3", "--i-am-architect")
 
     def lint(text, *flags):
-        put(LG, ".hermes/plans/cards/T-050.md", text)
+        put(LG, ".hermes/plans/cards/T-050.md", pin61(text))
         return aw(LG, "card-lint", "T-050", *flags)
     R = LINT_CARD_ROTE
     noproof = R.replace("$ bash tools/gate.sh pre-T-050\nGATE OK count=3 min=3\n", "$ bash tools/gate.sh pre-T-050\nGATE OK\n")
@@ -646,7 +652,7 @@ def section_gaps(work: Path):
     for name, text, flags, want_rc, must, must_not in (
         ("L40: the last GATE row does not expect AUDIT PASS", R.replace("re_audit.sh T-050` | `AUDIT PASS` |", "re_audit.sh T-050` | `ok 1` |"), (), 1,
          "LINT ERROR L40 line 43: the LAST GATE row must be", None),
-        ("L17: STEPS rows numbered 1, 3", R.replace("| 2 | `timeout --signal=KILL 30 python3 -c", "| 3 | `timeout --signal=KILL 30 python3 -c"), (), 1, "table row # '3' should be 2", None),
+        ("L17: STEPS rows numbered 1, 3", R.replace("| 2 | `timeout --signal=KILL 30 bash -o pipefail -c", "| 3 | `timeout --signal=KILL 30 bash -o pipefail -c"), (), 1, "table row # '3' should be 2", None),
         ("L19: CHAIN says MEASURED, the DRY-RUN PROOF shows no count", noproof, (), 1, "LINT ERROR L19", None),
         ("L19 stays silent when the same card says UNMEASURED", noproof.replace("(MEASURED)", "(UNMEASURED)"), (), None, "CARD-LINT", " L19 "),
         ("L02: a two-letter title", R.replace("# T-050 - probe", "# T-050 - ab"), (), 1, "LINT ERROR L02 line 1: title too short", None),
@@ -913,7 +919,7 @@ def section_gaps3(work: Path):
     aw(LG, "ratchet", "--raise", "3", "--i-am-architect")
 
     def lint(text):
-        put(LG, ".hermes/plans/cards/T-050.md", text)
+        put(LG, ".hermes/plans/cards/T-050.md", pin61(text))
         return aw(LG, "card-lint", "T-050")
     R = LINT_CARD_ROTE
     P2 = "python3 -I -B tools/aw.py patch src/a.py old.txt"
@@ -1733,12 +1739,12 @@ def section_gaps5(work: Path):
 
     aw(G, "ratchet", "--raise", "3", "--i-am-architect")
     R = LINT_CARD_ROTE.replace("T-050", "T-099")
-    ROW2 = '| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `1` |'
+    ROW2 = '| 2 | `timeout --signal=KILL 30 bash -o pipefail -c \'python3 -c "print(1)" | tail -1\'` | `1` |'
     BLK = "```bash\ncat > src/a.py <<'EOF'\nx = 1\nEOF\n```\n"
     DRY = "## DRY-RUN PROOF\n```bash\n$ bash tools/gate.sh pre-T-099\nGATE OK count=3 min=3\n$ python3 -I -B tools/aw.py integrity\nINTEGRITY OK frozen=0 metrics=0 (core=32)\n```\n"
 
     def lint(text, cid="T-099"):
-        put(G, ".hermes/plans/cards/" + cid + ".md", text)
+        put(G, ".hermes/plans/cards/" + cid + ".md", pin61(text))
         return aw(G, "card-lint", cid)
 
     def has(out, rule, *toks):
@@ -1787,7 +1793,7 @@ def section_gaps5(work: Path):
 
     # ---- C4-03: a placeholder inside DRY-RUN PROOF is allowed, one after it is not (kills S4)
     inside = R.replace(DRY, "## DRY-RUN PROOF\nTODO was printed by the tool and is kept verbatim\n```text\nGATE OK count=3 min=3\n```\n")
-    after = R + "## NOTES\nTODO moved out of the proof\n"
+    after = pin61(R + "## NOTES\nTODO moved out of the proof\n")
     stale = R.replace(DRY, "## DRY-RUN PROOF\nmin=9 pasted from an older gate\n```bash\n$ bash tools/gate.sh pre-T-099\nGATE OK count=3 min=3\n$ python3 -I -B tools/aw.py integrity\nINTEGRITY OK frozen=0 metrics=0 (core=32)\n```\n")
     ri, oi = lint(inside)
     ra, oa = lint(after)
@@ -1851,7 +1857,7 @@ def section_gaps5(work: Path):
           and "Traceback" not in oq1 + oq2 + oq3, (oq1, oq2, oq3))
 
     # ---- C4-08: a number in prose is allowed only in the proof text (kills S70)
-    num = R.replace(ROW2, '| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `12345 items` |')
+    num = R.replace(ROW2, '| 2 | `timeout --signal=KILL 30 bash -o pipefail -c \'python3 -c "print(1)" | tail -1\'` | `12345 items` |')
     proved = num.replace("GATE OK count=3 min=3\n", "GATE OK count=3 min=3\nseen count=12345\n")
     rn, on = lint(num)
     rn2, on2 = lint(proved)
@@ -2727,7 +2733,7 @@ def section_lint_git(work):
     """K-01 (2.9.3): card-lint L33 sees `git` with option prefixes before clone / fetch / pull."""
     G = new_project(work, "lintgit")
     R = LINT_CARD_ROTE.replace("T-050", "T-099")
-    ROW2 = '| 2 | `timeout --signal=KILL 30 python3 -c "print(1)" | tail -1` | `1` |'
+    ROW2 = '| 2 | `timeout --signal=KILL 30 bash -o pipefail -c \'python3 -c "print(1)" | tail -1\'` | `1` |'
     (G / ".hermes/plans/cards").mkdir(parents=True, exist_ok=True)
 
     def l33(cmd):
@@ -3811,6 +3817,16 @@ Architect: no re-baseline; ratchet rises once to the queue `final=`.
     r5, o5, _t5 = lx("T-080", lambda t: t.replace("KILL 590 bash tools/gate.sh pre", "KILL 299 bash tools/gate.sh pre"))
     check("card-lint L59 (S-149): KILL 590 on a gate row -> CARD-LINT OK, no L59; KILL 120 on a gate row -> ERROR L59 `is under 300`", r2 == 0 and "L59" not in o2 and "CARD-LINT OK errors=0" in o2 and "is under 300 on a gate/audit/selftest row" in o3 and o3.count("L59") == 1
           and "timeout --signal=KILL 591 is over 590" in o4 and o4.count("L59") == 1 and "KILL 299 is under 300 on a gate/audit/selftest row" in o5 and o5.count("L59") == 1, (o2, o3, o4, o5))
+    # S-164 (PLAN 83): a bare ``` fence in a command section counts as shell for L58 and _cmds (AUD-161, P-37 revise)
+    hb = lambda n: (lambda t: t.replace(S1, S1 + "\n\n```\ncat > src/guard.py <<'EOF'\n" + hdn(n) + "EOF\n```"))
+    r1, o1, t1 = lx("T-076", hb(4001)); k = ln_of(t1, "cat > src/guard.py <<")
+    check("RED: card-lint L58 (S-164): a heredoc of 4001 B in a BARE ``` fence of STEPS -> exactly one ERROR L58 at the opener line", f"LINT ERROR L58 line {k}: heredoc body is 4001 B, over 4000" in o1 and o1.count("L58") == 1, o1)
+    r2, o2, _t2 = lx("T-077", h58(4001)); r3, o3, _t3 = lx("T-078", lambda t: t.replace("## INVARIANTS", "## INVARIANTS\n\n```\ncat > src/guard.py <<'EOF'\n" + hdn(4001) + "EOF\n```", 1))
+    check("card-lint L58 (S-164): the same 4001 B body in a ```bash fence -> the same single L58 (unchanged); in a bare fence outside the command sections (INVARIANTS) -> no L58", o2.count("L58") == 1 and "L58" not in o3, (o2, o3))
+    # S-165 (AUD-164): L10 reads _cmds; a command in a bare fence of STEPS reaches it only through the _cmds lang tuple
+    b10 = lambda sec: (lambda t: t.replace(sec, sec + "\n\n```\necho x > nowhere/out.txt\n```", 1))
+    r1, o1, t1 = lx("T-076", b10("## STEPS")); k = ln_of(t1, "echo x > nowhere/out.txt"); r2, o2, _t2 = lx("T-077", b10("## INVARIANTS"))
+    check("RED: card-lint L10 via _cmds (S-165): `echo x > nowhere/out.txt` in a BARE ``` fence of STEPS -> exactly one ERROR L10 at that line; the same fence under INVARIANTS -> no L10", f"LINT ERROR L10 line {k}: write target 'nowhere/out.txt' is outside OWNS" in o1 and o1.count("L10") == 1 and "L10" not in o2, (o1, o2))
     for _n in (76, 77, 78, 79, 80):
         (C / f"T-0{_n}.md").unlink(missing_ok=True)
 
@@ -3968,8 +3984,8 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     aw(LP, "ratchet", "--raise", "3", "--i-am-architect")
     lcards = LP / ".hermes/plans/cards"
     lcards.mkdir(parents=True, exist_ok=True)
-    (lcards / "T-050.md").write_text(LINT_CARD_ROTE, encoding="utf-8", newline="")
-    (lcards / "SPEC-050.md").write_text(LINT_CARD_SPEC, encoding="utf-8", newline="")
+    (lcards / "T-050.md").write_text(pin61(LINT_CARD_ROTE), encoding="utf-8", newline="")
+    (lcards / "SPEC-050.md").write_text(pin61(LINT_CARD_SPEC), encoding="utf-8", newline="")
     rcA, outA = aw(LP, "card-lint", "T-050")
     rcB, outB = aw(LP, "card-lint", "SPEC-050")
     check("card-lint: READY + MEASURED chain + '|' inside a code span + bash-fenced DRY-RUN PROOF lints OK (2.0.0: TypeError, then false L17/L23)",
@@ -3984,6 +4000,60 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
           rcC == 1 and "LINT ERROR L21" in outC, outC)
     check("card-lint RED: a heredoc in a fenced block that writes outside OWNS is an ERROR (L10); 2.0.0 never read fenced commands",
           rcD == 1 and "LINT ERROR L10" in outD, outD)
+    # S-158 L60 (P-35, D-111): a numbered row whose first span pipes without pipefail; the four FIXTURES of .aw/checks.d/vacuous_pipe.py (never imported), then the SPEC lane
+    GR = "| 2 | `timeout --signal=KILL 30 bash -o pipefail -c 'python3 -c \"print(1)\" | tail -1'` | `1` |"; assert LINT_CARD_ROTE.count(GR) == 1
+    def l60(card, row_old, row_new):
+        (lcards / "T-050.md").write_text(card.replace(row_old, row_new), encoding="utf-8", newline=""); return aw(LP, "card-lint", "T-050")
+    UG = "| 2 | `timeout --signal=KILL 30 " + "python3 -c \"print(1)\" | tail -1` | `1` |"
+    rcE, outE = l60(LINT_CARD_ROTE, GR, UG); kE = ln_of(LINT_CARD_ROTE.replace(GR, UG).split("\n"), "| 2 | `timeout --signal=KILL 30 python3")
+    check("RED: card-lint L60 (S-158): the old unguarded piped row in a ROTE card -> exactly one ERROR L60 at that row", rcE == 1 and outE.count("LINT ERROR L60") == 1 and f"LINT ERROR L60 line {kE}: the command pipes" in outE, outE)
+    fx = [l60(LINT_CARD_ROTE, GR, r)[1] for r in ("| 2 | `git -C x status --short | wc -l` | `0` |", "| 2 | `a || b` | `0` |", "| 2 | `bash -o pipefail -c 'a | b'` | `0` |", "| 2 | write `x` | - |")]
+    (lcards / "SPEC-050.md").write_text(LINT_CARD_SPEC.replace("| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` |", "| 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity | tail -1` |"), encoding="utf-8", newline="")
+    rcS, outS = aw(LP, "card-lint", "SPEC-050")
+    check("card-lint L60 (S-158): the 4 vacuous_pipe FIXTURES as rows (pipe -> 1 L60; `||`, pipefail, `write` row -> none) and the same pipe row in a SPEC card -> WARN L60, not ERROR",
+          [x.count("L60") for x in fx] == [1, 0, 0, 0] and outS.count("LINT WARN L60") == 1 and "LINT ERROR L60" not in outS and rcS == 0, (fx, outS))
+    (lcards / "SPEC-050.md").write_text(LINT_CARD_SPEC, encoding="utf-8", newline="")
+    # S-167 L61 (P-41, D-117): the DRY-RUN PROOF of a READY card carries `ROWS sha=<dry_sha of the current rows>`
+    import re as _re
+    def l61(card):
+        (lcards / "T-056.md").write_text(card, encoding="utf-8", newline=""); return aw(LP, "card-lint", "T-056")
+    c61 = LINT_CARD_ROTE.replace("T-050", "T-056")
+    rc0, o0 = l61(c61); rcd, od = aw(LP, "dry-run", "T-056"); m61 = _re.search(r"DRY-RUN T-056 ROWS sha=([0-9a-f]{12}) n=", od)
+    okp = c61.rstrip("\n") + "\nDRY-RUN T-056 ROWS sha=" + (m61.group(1) if m61 else "none") + " n=0\n"
+    rcA, oA = l61(okp)
+    check("card-lint L61 (S-167): a READY ROTE card without `ROWS sha=` in its proof -> ERROR L61 naming the current sha; with the line printed by `aw.py dry-run` -> no L61", m61 is not None and "LINT ERROR L61" in o0 and f"ROWS sha={m61.group(1)}" in o0 and "L61" not in oA, (o0[-300:], od[-200:], oA[-300:]))
+    chg = okp.replace("| 2 | `timeout --signal=KILL 30 bash -o pipefail", "| 2 | `timeout --signal=KILL 31 bash -o pipefail", 1); assert chg != okp
+    rcB, oB = l61(chg)
+    check("RED: card-lint L61 (S-167): one command row byte changed after the dry run -> exactly one ERROR L61", oB.count("LINT ERROR L61") == 1 and rcB == 1, oB[-300:])
+    rcC, oC = l61(chg.replace("Status: READY | Lane: ROTE", "Status: TODO | Lane: ROTE", 1))
+    check("card-lint L61 (S-167): Status TODO -> no L61", "L61" not in oC, oC[-300:])
+    tpl61 = (KIT / "payload/.hermes/plans/TASK_CARD.template.md").read_text(encoding="utf-8")
+    check("card-lint L61 (S-167): TASK_CARD.template.md names `aw.py dry-run` and `ROWS sha=`", "aw.py dry-run" in tpl61 and "ROWS sha=" in tpl61)
+    (lcards / "T-056.md").unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-056.dryrun.txt").unlink(missing_ok=True)
+    # S-166 (P-41 part 1, D-117): aw.py dry-run runs the card's own rows in a scratch copy of the root and writes gate_output/<ID>.dryrun.txt
+    DRC = "# T-051 - dry probe\n\n## PRE-FLIGHT\n| # | Command | Expected |\n|---|---|---|\n| 1 | `timeout --signal=KILL 30 bash -c 'echo x > made.txt'` | `ok` |\n| 2 | `echo y > made2.txt` | `ok` |\n| 3 | `timeout --signal=KILL 30 ls $HOME/x` | `ok` |\n\n## STEPS\n```bash\ntimeout --signal=KILL 30 cat <<'EOF'\nbody-hd\nEOF\n```\n\n## ROLLBACK\n`timeout --signal=KILL 30 bash -c 'echo r > rb.txt'`\n"
+    def dry(c):
+        (lcards / "T-051.md").write_text(c, encoding="utf-8", newline=""); rc_, o_ = aw(LP, "dry-run", "T-051")
+        return rc_, o_, (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n")
+    rc1, o1, f1 = dry(DRC); rc2, o2, f2 = dry(DRC.replace("echo y", "echo z"))
+    us = ["timeout --signal=KILL 30 bash -c 'echo x > made.txt'", "echo y > made2.txt", "timeout --signal=KILL 30 ls $HOME/x", "timeout --signal=KILL 30 cat <<'EOF'\nbody-hd\nEOF"]
+    sha = __import__("hashlib").sha256("\x00".join(us).encode("utf-8")).hexdigest()[:12]
+    check("RED: aw.py dry-run (S-166): a PRE-FLIGHT row with a timeout `echo x > made.txt` runs in the copy (`ROW 1 PRE-FLIGHT:` ... `rc=0`), the real tree gets no made.txt; line 1 = `ROWS sha=<sha256 of the 4 units joined by NUL, 12 hex> n=4`, last = `ran=2 skipped=2 nonzero=0`",
+          rc1 == 0 and not (LP / "made.txt").exists() and f1[0] == f"DRY-RUN T-051 ROWS sha={sha} n=4" and any(x.startswith("ROW 1 PRE-FLIGHT:") and x.endswith(" rc=0") for x in f1) and f1[-2] == "DRY-RUN DONE ran=2 skipped=2 nonzero=0", (rc1, o1, f1))
+    check("aw.py dry-run (S-166): a row without timeout -> `SKIP no-timeout`, a row naming $HOME -> `SKIP abs-path`, neither is run (no made2.txt)",
+          any(x.startswith("ROW 2 ") and x.endswith(" SKIP no-timeout") for x in f1) and any(x.startswith("ROW 3 ") and x.endswith(" SKIP abs-path") for x in f1) and not (LP / "made2.txt").exists(), f1)
+    check("aw.py dry-run (S-166): a ROLLBACK backtick command is neither run nor listed; a fenced bash block with a heredoc is ONE unit (`ROW 4 STEPS:`) whose body is its output (`    body-hd`)",
+          not (LP / "rb.txt").exists() and not any("rb.txt" in x for x in f1) and any(x.startswith("ROW 4 STEPS:") and x.endswith(" rc=0") for x in f1) and "    body-hd" in f1, f1)
+    check("aw.py dry-run (S-166): changing one byte of one row changes the ROWS sha of line 1; stdout shows the first and the last line of the file",
+          rc2 == 0 and f2[0] != f1[0] and f2[0].startswith("DRY-RUN T-051 ROWS sha=") and f1[0] in o1 and f1[-2] in o1, (f1[0], f2[0], o1))
+    (lcards / "T-051.md").unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True)
+    # S-169 (AUD-166): the dry-run scratch copy is removed even when the tree holds a read-only file (Windows rmtree skips those)
+    ro = LP / "ro-s169.txt"; ro.write_text("x", encoding="utf-8"); os.chmod(ro, 0o444)
+    tdir = Path(tempfile.gettempdir()); before = set(tdir.glob("aw_dryrun_*"))
+    (lcards / "T-051.md").write_text("# T-051 - ro probe\n\n## PRE-FLIGHT\n| # | Command | Expected |\n|---|---|---|\n| 1 | `timeout --signal=KILL 30 bash -c 'echo x > made.txt'` | `ok` |\n", encoding="utf-8", newline="")
+    rc3, o3 = aw(LP, "dry-run", "T-051"); left = set(tdir.glob("aw_dryrun_*")) - before
+    check("aw.py dry-run removes its scratch copy although the tree holds a read-only file, no `DRY-RUN WARN` (S-169)", rc3 == 0 and not left and "DRY-RUN WARN" not in o3, (rc3, o3, sorted(left)))
+    os.chmod(ro, 0o666); ro.unlink(); (lcards / "T-051.md").unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True)
     # the owner guide's step 1.8 (BLOCK 1) must be runnable exactly as START_BLOCKS writes it
     D = new_project(work, "dry")
     aw(D, "gate", "baseline")
@@ -4034,7 +4104,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     def put(rel, text, mode="w"):
         with open(EFD / rel, mode, encoding="utf-8", newline="") as fh:
             fh.write(text)
-    ROTE_BIG_STEPS = LINT_CARD_ROTE.replace("| 2 | `timeout --signal=KILL 30 python3 -c \"print(1)\" | tail -1` | `1` |\n", "".join(f"| {i} | `echo {i}` | `{i}` |\n" for i in range(2, 12)))
+    ROTE_BIG_STEPS = LINT_CARD_ROTE.replace("| 2 | `timeout --signal=KILL 30 bash -o pipefail -c 'python3 -c \"print(1)\" | tail -1'` | `1` |\n", "".join(f"| {i} | `echo {i}` | `{i}` |\n" for i in range(2, 12)))
     ROTE_BIG_BYTES = LINT_CARD_ROTE.replace("x = 1\nEOF", "x = 1\n" * 700 + "EOF")
     ROTE_BIG_OWNS = LINT_CARD_ROTE.replace("- src/a.py\n", "- src/a.py\n- src/b.py\n- src/c.py\n- src/d.py\n- src/e.py\n")
     st = [eline("stage")]

@@ -16,6 +16,7 @@
   answer Q-NNN "text"                 append the author/architect answer line
   next-id [T|CHK|SPEC|AUD|F|P|Q|D|M|W|PH]   next free id from the union of every register, card and gate output
   card-lint CARD|ID [--strict]        card check, a SUBSET of docs/CARD_LINT_RULES.md (docs/HONEST_LIMITS.md); last line CARD-LINT OK|FAIL
+  dry-run CARD|ID                     run the card's own command rows in a scratch copy of the root; gate_output/<ID>.dryrun.txt (line 1: ROWS sha=)
   queue-check QUEUE.md                Chain line grammar + card files + ran= arithmetic + OWNS overlap
   modules                             validate the MODULES.md registry: ids, deps, cycles, waves, one owner per file
   improve                             read-only self-improve check: open/ignored F-NNN, repeated topics, proposals not VERIFIED
@@ -78,7 +79,7 @@ def sha(b: bytes) -> str:
 def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I does not put the script dir on sys.path (S-14: the card grammar is tools/cardlint.py)
-from cardlint import rtext, matches, find_bash, card_owns, card_path, parse_card, lint_card, DEFAULT_ALWAYS, _cells, _sec_lines, _overlap, _owns_cell
+from cardlint import rtext, matches, find_bash, card_owns, card_path, parse_card, lint_card, dry_run, DEFAULT_ALWAYS, _cells, _sec_lines, _overlap, _owns_cell
 
 
 def _fresh(p: Path) -> None:
@@ -731,6 +732,11 @@ def cmd_card_lint(pos, fl, kv) -> int:
     for sev, rid, ln, msg in f: print(f"LINT {sev} {rid} line {ln}: {msg}")
     e = sum(1 for x in f if x[0] == "ERROR"); w = len(f) - e; verdict = "FAIL" if e or ("--strict" in fl and w) else "OK"; print(f"CARD-LINT {verdict} errors={e} warn={w}")
     return 0 if verdict == "OK" else 1
+def cmd_dry_run(pos, fl, kv) -> int:
+    if not pos: die("usage: aw.py dry-run <card.md|T-NNN> -> bare id = .hermes/plans/cards/<ID>.md", 2)
+    a = pos[0]; path = Path(a) if a.endswith(".md") else card_path(a.upper())
+    if not path.is_file(): print(f"DRY-RUN ERROR card not found: {path}"); return 2
+    return dry_run(path, ROOT)
 # ---------------------------------------------------------------- queue-check
 def _first_ran(d: dict):
     for _i, ln in _sec_lines(d, "GATE"):
@@ -961,6 +967,7 @@ COMMANDS = {
     "answer": (cmd_answer, 'answer Q-NNN "text"', ()),
     "next-id": (cmd_next_id, "next-id [T|CHK|SPEC|AUD|F|P|Q|D|M|W|PH]", ()),
     "card-lint": (cmd_card_lint, "card-lint CARD|ID [--strict]", ("--strict",)),
+    "dry-run": (cmd_dry_run, "dry-run CARD|ID", ()),
     "queue-check": (cmd_queue_check, "queue-check QUEUE.md", ()),
     "modules": (cmd_modules, "modules", ()),
     "improve": (cmd_improve, "improve", ()),

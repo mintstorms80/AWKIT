@@ -21,7 +21,7 @@ READ → AUDIT (contradictions: LEDGER beats plan; unbacked claims; writes outsi
 - Lanes: ROTE (cheap worker, exact bytes) | CENSUS (cheap worker, read-only: deliverable = one `gate_output/<id>.md`) | SPEC (judgement; a strong executor, never the cheap worker). A step that needs judgement is not a worker step: split it or make it a pre-flight assert or a QUESTION.
 - Shape: `cards/<ID>.md` per `TASK_CARD.template.md`.
 - Ids only from `python3 -I -B tools/aw.py next-id T` (or `CHK`, `AUD`, ...): the union of WORKLOG, LEDGER, QUESTIONS, DECISIONS, PROPOSALS, cards/ and gate_output/ is the id space.
-- DRY-RUN DUTY: execute the card's own bytes before it ships (scratch copy, or the real tree when every touched file is committed) and paste the real output under `## DRY-RUN PROOF`; not executed: `Dry-run: UNMEASURED`. An Expected output carries a measured number or the word UNMEASURED; a plausible unrun number stops a correct worker.
+- DRY-RUN DUTY: run `python3 -I -B tools/aw.py dry-run <ID>` and paste its output under `## DRY-RUN PROOF` (L61 checks its `ROWS sha=`); run skipped rows by hand in a scratch copy. A cardlint.py change also pastes the corpus judge's METRIC/ZERO lines. Not run: `Dry-run: UNMEASURED`. Expected = a measured number or the word UNMEASURED.
 - Reuse an old card: re-measure every `ran=`, `min_tests=` and count first. Supersede, never duplicate: old file `Status: OBSOLETE`, new card under a fresh id.
 - Before shipping: `aw.py card-lint <card> --strict` (zero ERROR) and `aw.py queue-check <queue>`; paste their last lines.
 - Cards never delete (move to `_to_delete/`) and never run `--write-baseline` or `ratchet --raise`.

@@ -152,7 +152,7 @@ def _cmds(d: dict):
                 if len(cells) > 1: out += [(i, c) for c in re.findall(r"`([^`]+)`", cells[1])]
             elif name in ("BACKUP", "ROLLBACK"): out += [(i, c) for c in re.findall(r"`([^`]+)`", ln)]
     for a, b, lang in d["fenced"]:   # commands written in a fenced shell block count too; a heredoc body is payload, not a command
-        if lang not in ("bash", "sh", "shell", "console") or not any(s in d["secs"] and d["secs"][s][0] < a < d["secs"][s][1] for s in CMD_SECS): continue
+        if lang not in ("bash", "sh", "shell", "console", "```", "~~~") or not any(s in d["secs"] and d["secs"][s][0] < a < d["secs"][s][1] for s in CMD_SECS): continue
         tag = None
         for i in range(a + 1, b):
             ln = d["lines"][i - 1]
@@ -163,6 +163,50 @@ def _cmds(d: dict):
             if ln.strip() and not ln.lstrip().startswith("#"): out.append((i, ln.strip() + ("\n" + m.group(1) if closed else "")))
             if m: tag = m.group(1)
     return out
+DRY_SECS = ("PRE-FLIGHT", "BACKUP", "STEPS", "RED PROOF", "GATE"); DRY_ABS = re.compile(r"[A-Za-z]:[\\/]|/c/|~/|\$HOME|\$\{HOME\}|\$USERPROFILE|\$LOCALAPPDATA|\$APPDATA")
+def dry_units(d: dict) -> list:
+    """(section, line, text) of every row the dry run executes: table-row and BACKUP backtick spans as _cmds reads them, each fenced shell block ONE unit with its heredoc body (S-166, P-41)."""
+    out = []
+    for name in DRY_SECS:
+        for i, ln in _sec_lines(d, name):
+            if d["infence"][i] or ln.lstrip().startswith("#"): continue
+            if ln.startswith("|"):
+                cells = [c for c in _cells(ln) if c.strip()]
+                if len(cells) > 1: out += [(name, i, c) for c in re.findall(r"`([^`]+)`", cells[1])]
+            elif name == "BACKUP": out += [(name, i, c) for c in re.findall(r"`([^`]+)`", ln)]
+    for a, b, lang in d["fenced"]:
+        s = next((n for n in DRY_SECS if n in d["secs"] and d["secs"][n][0] < a < d["secs"][n][1]), None)
+        if s and lang in ("bash", "sh", "shell", "console", "```", "~~~"): out.append((s, a + 1, "\n".join(d["lines"][a:b - 1])))
+    return sorted(out, key=lambda u: u[1])
+def dry_sha(d: dict) -> str:
+    return hashlib.sha256("\x00".join(t for _s, _l, t in dry_units(d)).encode("utf-8")).hexdigest()[:12]
+def _rm_tree(path: Path) -> None:
+    """rmtree that also removes read-only files (Windows rmtree skips them); best effort, never raises (S-169, AUD-166)."""
+    import sys
+    def fix(fn, p, *_): os.chmod(p, 0o700); fn(p)
+    try: shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": fix})
+    except Exception: pass
+def dry_run(card: Path, root: Path) -> int:
+    """Run the card's own rows in a scratch copy of root; write gate_output/<ID>.dryrun.txt in the real tree (S-166): never stops at a nonzero rc, never invents a timeout."""
+    import tempfile
+    d = parse_card(rtext(card)); cid = d["id"] or card.stem; us = dry_units(d); bash = find_bash()
+    if not bash: print("DRY-RUN ERROR no bash"); return 2
+    tmp = Path(tempfile.mkdtemp(prefix="aw_dryrun_")); lines = [f"DRY-RUN {cid} ROWS sha={dry_sha(d)} n={len(us)}"]; ran = skipped = bad = 0
+    try:
+        if tmp.resolve().is_relative_to(root.resolve()): print("DRY-RUN ERROR temp dir inside the tree"); return 1
+        shutil.copytree(root, tmp / "tree", symlinks=True)
+        for k, (sec, ln, text) in enumerate(us, 1):
+            h = f"ROW {k} {sec}:{ln} sha={hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"; why = None if "timeout --signal=KILL" in text else "no-timeout"
+            if not why and DRY_ABS.search(text): why = "abs-path"
+            if not why:
+                try: r = subprocess.run([bash, "-c", text], cwd=tmp / "tree", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+                except subprocess.TimeoutExpired: why = "timeout600"
+            if why: skipped += 1; lines.append(f"{h} SKIP {why}"); continue
+            ran += 1; bad += r.returncode != 0; lines.append(f"{h} rc={r.returncode}"); lines += ["    " + x for x in r.stdout.decode("utf-8", "replace").splitlines()[:20]]
+    finally: _rm_tree(tmp)
+    if tmp.exists(): print(f"DRY-RUN WARN scratch copy left: {tmp}")
+    lines.append(f"DRY-RUN DONE ran={ran} skipped={skipped} nonzero={bad}"); out = root / ".hermes/plans/gate_output" / f"{cid}.dryrun.txt"; out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(("\n".join(lines) + "\n").encode("utf-8")); print(lines[0]); print(lines[-1]); return 0
 def _write_targets(cmd: str) -> list:
     out = [m.group(1) for m in re.finditer(r"(?<![0-9&])>{1,2}\s*([^\s|;&)]+)", cmd)]; out += [m.group(1) for m in re.finditer(r"\baw\.py\s+patch\s+(\S+)", cmd)]
     out += [m.group(1) for m in re.finditer(r"\b(?:cp|mv)\s+[^|;]+?\s+([^\s|;&]+)\s*$", cmd)]
@@ -448,7 +492,7 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         body = ln.strip()[1:].strip(); sp = re.search(r"`([^`]+)`", body); rest = body[sp.end():] if sp else body[len(body.split()[0]):] if body.split() else ""
         if rest.strip(): add(sev, "L57", i, f"OWNS bullet has text after the path ({rest.strip()[:40]!r}) -> one path per bullet, no comment; NEW goes to the BACKUP `NEW:` line")
     for a, b, lang in d["fenced"]:   # L58 (F-04, F-46): a heredoc body over 4000 B is re-typed by a worker; keep the bytes in a payload file and `cp` it
-        if lang not in ("bash", "sh", "shell", "console") or not insec(a, CMD_SECS) or (dr[0] <= a < dr[1]): continue
+        if lang not in ("bash", "sh", "shell", "console", "```", "~~~") or not insec(a, CMD_SECS) or (dr[0] <= a < dr[1]): continue
         tag = None; opener = 0; size = 0
         for i in range(a + 1, b):
             ln = L[i - 1]
@@ -466,6 +510,20 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
             s = int(m.group(1))
             if s > 590: add(sev, "L59", i, f"timeout --signal=KILL {s} is over 590 -> the Hermes foreground limit is 600 s; use 590 at most")
             elif s < 300 and re.search(r"\bbash\s+\S*(?:gate|re_audit)\.sh|aw\.py audit|\bpython3\s+(?:-\w+\s+)*\S*selftest\.py", m.group(2)): add(sev, "L59", i, f"timeout --signal=KILL {s} is under 300 on a gate/audit/selftest row -> use 300 to 590")
+    for i, ln in enumerate(L, 1):   # L60 (P-35, D-111): same judge as .aw/checks.d/vacuous_pipe.py parse()+is_pipe(): a numbered row whose first backtick span pipes without pipefail reports the exit of the last command only
+        m = re.match(r"\|\s*\d+\s*\|\s*", ln)
+        if not m: continue
+        c = ln[m.end():]
+        for tg in ("RED: ", "GREEN: "):
+            if c.startswith(tg): c = c[len(tg):]
+        if not c.startswith("`"): continue
+        tk = "``" if c.startswith("``") else "`"
+        e = c.find(tk, len(tk))
+        sp = (c[len(tk):e] if e >= 0 else c[len(tk):]).strip()
+        if "|" in sp.replace("||", "") and "pipefail" not in sp: add(sev, "L60", i, "the command pipes (`a | b`) without pipefail -> the row reports the exit of the last command only (F-49); write `timeout --signal=KILL <s> bash -o pipefail -c '<cmd>'`")
+    if d["status"] in ("READY", "RUNNING") and dry_units(d):   # L61 (S-167, P-41): the proof must carry the `ROWS sha=` that `aw.py dry-run <ID>` prints for the CURRENT command rows
+        proof61 = "\n".join(L[dr[0]:dr[1] - 1]) if dr[0] else ""
+        if f"ROWS sha={dry_sha(d)}" not in proof61: add(sev, "L61", dr[0] or d["status_line"], f"DRY-RUN PROOF lacks `ROWS sha={dry_sha(d)}` of the current command rows -> run `aw.py dry-run {d['id'] or path.stem}` and paste its first line")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

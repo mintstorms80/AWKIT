@@ -51,7 +51,7 @@ def kit(fx, ex, root):
     k = ex["kit"]
     if k == "card-lint":
         rc, out = run(PY + ["tools/aw.py", "card-lint", ex["card"], "--strict"], root)
-        err = [l.strip() for l in out.splitlines() if l.startswith("LINT ERROR")]
+        err = [l.strip() for l in out.splitlines() if (m := re.match(r"LINT ERROR (\S+)", l)) and m.group(1) not in PROVENANCE]
         return (err[0] if err else None)
     if k == "effort-block":
         rc, out = run(PY + ["tools/effort.py", "block", ex["card"], "--out", str(root / "blk.txt")], root)
@@ -61,6 +61,7 @@ def kit(fx, ex, root):
 
 
 NOISE = set()
+PROVENANCE = {"L61"}  # proof-provenance rules: the corpus models content faults; its fixture cards carry no dry-run proof and are never edited (PLAN 61 STOP, Q-142 a)
 
 
 def project(root):
@@ -81,6 +82,7 @@ if A.project_checks:  # a check that fires on the clean base tree (payload + _ba
     NOISE = {h.split()[1] for h in project(base)}
     print("NOISE-CHECKS " + (",".join(sorted(NOISE)) or "-"))
 
+print("PROVENANCE-RULES " + ",".join(sorted(PROVENANCE)))
 fxs = sorted(p for p in CORPUS.glob("FC-*") if p.is_dir())
 man, res, ctl, prj, pctl = {}, {}, {}, {}, {}
 for fx in fxs:

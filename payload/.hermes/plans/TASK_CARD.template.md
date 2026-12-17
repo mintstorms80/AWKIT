@@ -72,3 +72,4 @@ Architect: re-baseline? yes|no (`integrity --write-baseline --i-am-architect --a
 
 ## DRY-RUN PROOF
 <PASTE COMMANDS AND REAL OUTPUT> (required from Status READY)
+Run `python3 -I -B tools/aw.py dry-run <ID>` and paste its output; its first line `DRY-RUN <ID> ROWS sha=<12 hex> n=<rows>` must stay in this section (card-lint L61 compares it with the current command rows).
