@@ -180,18 +180,28 @@ def dry_units(d: dict) -> list:
     return sorted(out, key=lambda u: u[1])
 def dry_sha(d: dict) -> str:
     return hashlib.sha256("\x00".join(t for _s, _l, t in dry_units(d)).encode("utf-8")).hexdigest()[:12]
-def _rm_tree(path: Path) -> None:
-    """rmtree that also removes read-only files (Windows rmtree skips them); best effort, never raises (S-169, AUD-166)."""
+def _rm_tree(path: Path) -> list:
+    """rmtree that also removes read-only files (Windows rmtree skips them); never raises, never stops at the first entry it cannot remove, returns those entries ([] = clean) (S-169, S-174, AUD-166, AUD-171)."""
     import sys
-    def fix(fn, p, *_): os.chmod(p, 0o700); fn(p)
+    left = []
+    def fix(fn, p, *_):
+        try: os.chmod(p, 0o700); fn(p)
+        except Exception: left.append(str(p))
     try: shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": fix})
-    except Exception: pass
+    except Exception: left.append(str(path))
+    return left
 def dry_run(card: Path, root: Path) -> int:
     """Run the card's own rows in a scratch copy of root; write gate_output/<ID>.dryrun.txt in the real tree (S-166): never stops at a nonzero rc, never invents a timeout."""
     import tempfile
     d = parse_card(rtext(card)); cid = d["id"] or card.stem; us = dry_units(d); bash = find_bash()
     if not bash: print("DRY-RUN ERROR no bash"); return 2
+    stale = []
+    for q in Path(tempfile.gettempdir()).glob("aw_dryrun_*"):
+        try: stale.append((q.stat().st_mtime, q.name)) if q.is_dir() else None
+        except OSError: pass
+    stale = [n for _t, n in sorted(stale, reverse=True)]; left = []   # newest first; only listed, never deleted (D-119)
     tmp = Path(tempfile.mkdtemp(prefix="aw_dryrun_")); lines = [f"DRY-RUN {cid} ROWS sha={dry_sha(d)} n={len(us)}"]; ran = skipped = bad = 0
+    if stale: lines += [f"DRY-RUN STALE n={len(stale)}"] + ["    " + n for n in stale[:5]]
     try:
         if tmp.resolve().is_relative_to(root.resolve()): print("DRY-RUN ERROR temp dir inside the tree"); return 1
         shutil.copytree(root, tmp / "tree", symlinks=True)
@@ -203,10 +213,11 @@ def dry_run(card: Path, root: Path) -> int:
                 except subprocess.TimeoutExpired: why = "timeout600"
             if why: skipped += 1; lines.append(f"{h} SKIP {why}"); continue
             ran += 1; bad += r.returncode != 0; lines.append(f"{h} rc={r.returncode}"); lines += ["    " + x for x in r.stdout.decode("utf-8", "replace").splitlines()[:20]]
-    finally: _rm_tree(tmp)
-    if tmp.exists(): print(f"DRY-RUN WARN scratch copy left: {tmp}")
+    finally: left = _rm_tree(tmp)
+    rc = 3 if left or tmp.exists() else 0
+    if rc: lines += [f"DRY-RUN LEFT {tmp} entries={len(left)}"] + ["    " + x for x in left[:5]]
     lines.append(f"DRY-RUN DONE ran={ran} skipped={skipped} nonzero={bad}"); out = root / ".hermes/plans/gate_output" / f"{cid}.dryrun.txt"; out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(("\n".join(lines) + "\n").encode("utf-8")); print(lines[0]); print(lines[-1]); return 0
+    out.write_bytes(("\n".join(lines) + "\n").encode("utf-8")); print(lines[0]); [print(x) for x in lines[1:-1] if x.startswith(("DRY-RUN STALE", "DRY-RUN LEFT"))]; print(lines[-1]); return rc
 def _write_targets(cmd: str) -> list:
     out = [m.group(1) for m in re.finditer(r"(?<![0-9&])>{1,2}\s*([^\s|;&)]+)", cmd)]; out += [m.group(1) for m in re.finditer(r"\baw\.py\s+patch\s+(\S+)", cmd)]
     out += [m.group(1) for m in re.finditer(r"\b(?:cp|mv)\s+[^|;]+?\s+([^\s|;&]+)\s*$", cmd)]

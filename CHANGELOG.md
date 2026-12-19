@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2.9.11 - 2026-12-19 (Author: Q-183, Q-187, Q-195; S-172, S-174, S-180)
+- `upgrade_project.py`, `selftest.py` (S-172; D-121): `--apply` carries the baseline sha of a pristine REPLACEd manifest path, prints `BASELINE-CARRY carried=<n> skipped=<n> [paths]`, and the NEXT line drops `--write-baseline` when nothing was skipped (selftest 487 -> 492).
+- `payload/tools/cardlint.py`, `selftest.py` (S-174; D-126): dry-run cleanup never aborts at the first undeletable entry; its own leftover is a `DRY-RUN LEFT` line and rc 3, older `aw_dryrun_*` dirs are listed as `DRY-RUN STALE`, nothing else is deleted (selftest 492 -> 495).
+- `selftest.py` (S-180; AUD-174): check c3 tampers a manifest path the carry really replaces, derived from c1 (selftest 495 -> 495).
+
 ## 2.9.10 - 2026-12-17 (Author: Q-178, Q-179, Q-182; S-158, S-164, S-165, S-166, S-167, S-169, S-170)
 - `payload/tools/cardlint.py`, `docs/CARD_LINT_RULES.md`, `selftest.py` (S-158; P-35, D-111): card-lint L60, a piped command row without `set -o pipefail` (2 checks; selftest 473 -> 475).
 - `payload/tools/cardlint.py`, `selftest.py` (S-164): a bare ``` fence counts as shell in `_cmds` and in card-lint L58, so a heredoc body or a command row outside a ```bash fence is no longer invisible (2 checks; selftest 475 -> 477).

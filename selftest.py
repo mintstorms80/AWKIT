@@ -2197,6 +2197,63 @@ def section_upgrade(work):
           rc_c == 0 and b"\r\n" in aw_crlf and b"\n" not in aw_crlf.replace(b"\r\n", b"")
           and b"\r\n" in ke_crlf and b"\n" not in ke_crlf.replace(b"\r\n", b""), out_c[-200:])
 
+    # c1-c5 (S-172, D-121): --apply carries the baseline sha of pristine REPLACEd paths and nothing else
+    import json
+    prevs = sorted({v for v in re.findall(r"^\+(2\.\d+\.\d+)$", hist, re.M) if tuple(map(int, v.split("."))) < tuple(map(int, CUR.split(".")))}, key=lambda v: tuple(map(int, v.split("."))))
+    if not prevs:
+        for nm in ("c1", "c2", "c3", "c4", "c5"):
+            skip(f"{nm} baseline carry (S-172)", "the kit history holds no version older than the current one")
+    else:
+        PV = prevs[-1]
+
+        def carry_proj(name, tamper=False, baseline=True, rel_t=None):
+            p = make_old(PV, name)
+            if baseline:
+                rcb, ob = aw(p, "integrity", "--write-baseline", "--i-am-architect")
+                if tamper:
+                    bt = (p / ".aw/baseline.json").read_bytes().decode("utf-8")
+                    mm = re.search(r'(' + re.escape('"' + rel_t + '"') + r'\s*:\s*")[0-9a-f]{64}', bt)
+                    (p / ".aw/baseline.json").write_bytes((bt[:mm.start()] + mm.group(1) + "0" * 64 + bt[mm.end():]).encode("utf-8"))
+            return p
+
+        P_c = carry_proj("u_carry")
+        b0 = (P_c / ".aw/baseline.json").read_bytes()
+        sha_c = tree_sha(P_c)
+        rc_cd, out_cd = sh([py, "-I", "-B", UPG, str(P_c)])
+        sha_d = tree_sha(P_c)
+        rc_c1, out_c1 = sh([py, "-I", "-B", UPG, str(P_c), "--apply"])
+        b1 = (P_c / ".aw/baseline.json").read_bytes()
+        j0, j1 = json.loads(b0), json.loads(b1)
+        rci, oi = aw(P_c, "integrity")
+        m_c = re.search(r"BASELINE-CARRY carried=(\d+) skipped=0", out_c1)
+        check("c1 (S-172) --apply carries the baseline: pristine REPLACEd paths get their new sha, `aw.py integrity` is OK right after, ceilings/floor/version/keys/EOL bytes are unchanged, the dry-run writes nothing and prints would-carry",
+              rc_cd == 0 and sha_d == sha_c and re.search(r"BASELINE-CARRY would-carry=[1-9]\d* skipped=0", out_cd) is not None
+              and m_c is not None and int(m_c.group(1)) >= 1 and rci == 0 and oi.startswith("INTEGRITY OK")
+              and {k: v for k, v in j1.items() if k != "manifest"} == {k: v for k, v in j0.items() if k != "manifest"}
+              and list(j1["manifest"]) == list(j0["manifest"]) and j1["manifest"] != j0["manifest"]
+              and b1.count(b"\r\n") == b0.count(b"\r\n") and b1.count(b"\n") == b0.count(b"\n"), (out_c1[-300:], oi[-200:]))
+        zc = list((P_c / ".hermes/plans/backups").glob(f"KIT-{PV}-*.zip"))
+        check("c2 (S-172) the backup zip stores the old .aw/baseline.json bytes when the carry changes it",
+              len(zc) == 1 and ".aw/baseline.json" in zipfile.ZipFile(zc[0]).namelist() and zipfile.ZipFile(zc[0]).read(".aw/baseline.json") == b0, [z.name for z in zc])
+        # S-180 (AUD-174): tamper a path c1's carry really changed (derived, never a fixed name); none changed => c3 fails, no fallback
+        rel_t = next((k for k in sorted(j0["manifest"]) if j0["manifest"][k] != j1["manifest"].get(k)), None)
+        P_t = carry_proj("u_carry_tamper", tamper=rel_t is not None, rel_t=rel_t)
+        rc_t, out_t = sh([py, "-I", "-B", UPG, str(P_t), "--apply"])
+        rit, oit = aw(P_t, "integrity")
+        check("c3 (S-172) a manifest value that is not the pre-upgrade sha (tamper) is skipped: named in BASELINE-CARRY, value untouched, integrity still FROZEN-CHANGED on it",
+              rel_t is not None and rc_t == 0 and re.search(r"BASELINE-CARRY carried=\d+ skipped=[1-9]\d* .*" + re.escape(rel_t), out_t) is not None
+              and json.loads((P_t / ".aw/baseline.json").read_bytes())["manifest"][rel_t] == "0" * 64
+              and "FROZEN-CHANGED " + rel_t in oit, (rel_t, out_t[-300:], oit[-200:]))
+        P_n = carry_proj("u_carry_none", baseline=False)
+        had_bl = (P_n / ".aw/baseline.json").exists()
+        rc_n, out_n = sh([py, "-I", "-B", UPG, str(P_n), "--apply"])
+        check("c4 (S-172) a project without .aw/baseline.json gets none and prints carried=0",
+              not had_bl and rc_n == 0 and not (P_n / ".aw/baseline.json").exists() and "BASELINE-CARRY carried=0 skipped=0" in out_n, (had_bl, out_n[-300:]))
+        nx_c = [ln for ln in out_c1.splitlines() if ln.startswith("NEXT:")]
+        nx_t = [ln for ln in out_t.splitlines() if ln.startswith("NEXT:")]
+        check("c5 (S-172) the NEXT line drops --write-baseline after a clean carry and keeps it when a path was skipped",
+              len(nx_c) == 1 and "--write-baseline" not in nx_c[0] and len(nx_t) == 1 and "--write-baseline --i-am-architect" in nx_t[0], (nx_c, nx_t))
+
     # u10, u11, u12: the three refusals (no commit, unknown version, newer target)
     P_nocommit = make_old("2.8.1", "u_nocommit", commit=False)
     sha_nc = tree_sha(P_nocommit)
@@ -4054,6 +4111,32 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     rc3, o3 = aw(LP, "dry-run", "T-051"); left = set(tdir.glob("aw_dryrun_*")) - before
     check("aw.py dry-run removes its scratch copy although the tree holds a read-only file, no `DRY-RUN WARN` (S-169)", rc3 == 0 and not left and "DRY-RUN WARN" not in o3, (rc3, o3, sorted(left)))
     os.chmod(ro, 0o666); ro.unlink(); (lcards / "T-051.md").unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True)
+    # S-174 (AUD-171, AUD-170): cleanup never aborts at the first undeletable entry and says what is left; stale dirs of earlier runs are listed
+    import contextlib, importlib.util, io
+    sp174 = importlib.util.spec_from_file_location("cardlint_s174", KIT / "payload/tools/cardlint.py"); m174 = importlib.util.module_from_spec(sp174); sp174.loader.exec_module(m174)
+    if os.name == "nt":
+        d174 = Path(tempfile.mkdtemp(prefix="aw_selftest_rm_")); (d174 / "a/deep").mkdir(parents=True); (d174 / "z_free.txt").write_text("x", encoding="utf-8")
+        fh174 = open(d174 / "a/deep/held.txt", "w"); res1 = m174._rm_tree(d174); free_gone = not (d174 / "z_free.txt").exists(); fh174.close(); res2 = m174._rm_tree(d174)
+        check("t1 (S-174) _rm_tree keeps going past an entry it cannot remove (an open handle), returns it, and a second call after the handle is closed returns [] and removes the dir",
+              any(str(x).endswith("held.txt") for x in res1 or []) and free_gone and res2 == [] and not d174.exists(), (res1, free_gone, res2))
+        shutil.rmtree(d174, ignore_errors=True)
+    else:
+        skip("t1 (S-174) _rm_tree past an undeletable entry", "an open handle does not block unlink on POSIX")
+    c174 = lcards / "T-051.md"; c174.write_text("# T-051 - leftover probe\n\n## PRE-FLIGHT\n| # | Command | Expected |\n|---|---|---|\n| 1 | `timeout --signal=KILL 30 bash -c 'echo x > made.txt'` | `ok` |\n", encoding="utf-8", newline="")
+    m174._rm_tree = lambda p: ["fake-left-entry"]; buf174 = io.StringIO()
+    with contextlib.redirect_stdout(buf174): rc174 = m174.dry_run(c174, LP)
+    ev174 = (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n"); li174 = [i for i, x in enumerate(ev174) if x.startswith("DRY-RUN LEFT ")]
+    for x in ev174:
+        if x.startswith("DRY-RUN LEFT "): shutil.rmtree(x[len("DRY-RUN LEFT "):x.rindex(" entries=")], ignore_errors=True)
+    check("t2 (S-174) a scratch copy that stays: rc 3, evidence `DRY-RUN LEFT <dir> entries=1` just before the DONE line, line 1 still `DRY-RUN T-051 ROWS sha=`, stdout shows the LEFT line between the first and the last line",
+          rc174 == 3 and len(li174) == 1 and ev174[li174[0] + 1] == "    fake-left-entry" and ev174[-2].startswith("DRY-RUN DONE ") and ev174[0].startswith("DRY-RUN T-051 ROWS sha=")
+          and buf174.getvalue().splitlines()[0] == ev174[0] and any(x.startswith("DRY-RUN LEFT ") for x in buf174.getvalue().splitlines()[1:-1]), (rc174, ev174, buf174.getvalue()))
+    (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True)
+    stale174 = Path(tempfile.gettempdir()) / f"aw_dryrun_selftest_stale_{os.getpid()}"; stale174.mkdir()
+    rc175, o175 = aw(LP, "dry-run", "T-051"); ev175 = (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n"); stale174.rmdir()
+    check("t3 (S-174) stale `aw_dryrun_*` dirs of earlier runs are listed in the evidence directly after line 1 (`DRY-RUN STALE n=`) and nothing is deleted; stdout still starts with line 1",
+          rc175 == 0 and ev175[0].startswith("DRY-RUN T-051 ROWS sha=") and ev175[1].startswith("DRY-RUN STALE n=") and ("    " + stale174.name) in ev175 and o175.splitlines()[0] == ev175[0], (rc175, ev175[:4], o175))
+    c174.unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True); (LP / "made.txt").unlink(missing_ok=True)
     # the owner guide's step 1.8 (BLOCK 1) must be runnable exactly as START_BLOCKS writes it
     D = new_project(work, "dry")
     aw(D, "gate", "baseline")
