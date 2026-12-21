@@ -914,6 +914,25 @@ def section_gaps3(work: Path):
     put(QI, ".aw/checks.d/demo.py", "print('ZERO demo', 1)\n"); rc2, o2 = aw(QI, "queue-check", ".hermes/plans/cards/QUEUE_i1.md")
     check("RED: queue-check (S-155): the same queue with the judge printing `ZERO demo 1` -> exit != 0 and `QUEUE-CHECK FAIL integrity: INTEGRITY FAIL` naming demo", rc2 != 0 and "QUEUE-CHECK FAIL integrity: INTEGRITY FAIL" in o2 and "demo" in o2 and "QUEUE-CHECK OK" not in o2, o2)  # S-157: AUD-159
 
+    # S-200 (AUD-191): Depends satisfied by the LAST WORKLOG heading's STATUS (3rd field) of ANY id, not only Chain ids
+    QD = new_project(work, "s200qd"); aw(QD, "gate", "baseline"); aw(QD, "ratchet", "--raise", "3", "--i-am-architect")
+    for cid, dep in (("T-061", "SPEC-900"), ("T-062", "T-901"), ("T-063", "T-902"), ("T-064", "T-903")):
+        put(QD, f".hermes/plans/cards/{cid}.md", LINT_CARD_ROTE.replace("T-050", cid).replace("Depends: -", "Depends: " + dep))
+    aw(QD, "integrity", "--write-baseline", "--i-am-architect")
+    put(QD, ".hermes/plans/WORKLOG.md", "## SPEC-900 | 2026-12-12T10:00:00+02:00 | PASS | x\n## T-902 | 2026-12-12T10:00:00+02:00 | FAIL | x\n## T-903 | 2026-12-12T10:00:00+02:00 | FAIL | text with PASS inside\n")
+
+    def qd(cid):
+        put(QD, f".hermes/plans/cards/QUEUE_d{cid}.md", f"# QUEUE\nChain: base=3 | {cid}:+0 | final=3\n")
+        return aw(QD, "queue-check", f".hermes/plans/cards/QUEUE_d{cid}.md")
+    ra, oa = qd("T-061"); rb, ob = qd("T-062"); rc_, oc = qd("T-063"); rd, od = qd("T-064")
+    check("queue-check (S-200): Depends SPEC-900 (not in the Chain) with WORKLOG `## SPEC-900 | <ts> | PASS` -> no Depends error", "Depends SPEC-900" not in oa, oa)
+    check("RED: queue-check (S-200): Depends T-901 with no WORKLOG heading -> the `Depends T-901 is not earlier` error", rb == 1 and "T-062: Depends T-901 is not earlier in the Chain and has no PASS in WORKLOG" in ob, ob)
+    check("RED: queue-check (S-200): Depends T-902 whose last heading is FAIL -> the Depends error", rc_ == 1 and "T-063: Depends T-902 is not earlier" in oc, oc)
+    put(QD, ".hermes/plans/WORKLOG.md", "## T-903 | 2026-12-12T10:00:00+02:00 | PASS | text with FAIL inside\n"); rd, od = qd("T-064")
+    check("queue-check (S-200): heading `## T-903 | <ts> | PASS | text with FAIL inside` -> done, no Depends error", "Depends T-903" not in od, od)
+    put(QD, ".hermes/plans/WORKLOG.md", "## T-903 | 2026-12-12T10:00:00+02:00 | PASS | x\n## T-903 | 2026-12-12T11:00:00+02:00 | FAIL | x\n"); rd, od = qd("T-064")
+    check("RED: queue-check (S-200): PASS then FAIL for one id -> the last heading wins, Depends error", "T-064: Depends T-903 is not earlier" in od, od)
+
     # ---- card-lint: fence borders, exempt sections, which lines are commands, the line a finding names
     LG = new_project(work, "gaps3lint")
     aw(LG, "ratchet", "--raise", "3", "--i-am-architect")

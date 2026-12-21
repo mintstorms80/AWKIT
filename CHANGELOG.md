@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 2.9.13 - 2026-12-21 (Author: Q-205 a, D-153; S-200, AUD-191)
+- `payload/tools/aw.py`, `selftest.py` (S-200; AUD-191): `queue-check` now counts a `Depends:` as satisfied when the last WORKLOG heading `## <id> | ... | <status>` of that id is PASS or ACCEPTED, also for ids outside the queue Chain (selftest 503 -> 508).
+
 ## 2.9.12 - 2026-12-21 (Author: Q-203; D-150; S-187, S-188, S-189, S-194)
 - `payload/tools/aw.py`, `selftest.py` (S-187; AUD-41, AUD-57): SKIP_DIRS gains `graphify-out` and `rtk`; the dry-run copytree ignore list is passed by value (selftest 495 -> 497).
 - `payload/tools/learn.py`, `selftest.py` (S-188; AUD-180, AUD-109): learn.py accepts `- AUD-NNN (SEV` ledger rows (selftest 497 -> 498).

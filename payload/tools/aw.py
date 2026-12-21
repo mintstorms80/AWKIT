@@ -761,7 +761,8 @@ def cmd_queue_check(pos, fl, kv) -> int:
         wl = PLANS / "WORKLOG.md"; wtxt = rtext(wl) if wl.is_file() else ""; ids = [i for i, _k in items]
         if len(set(ids)) != len(ids): errs.append("duplicate card id in the Chain -> ids are never reused")
         errs += [f"{i}: WORKLOG already has a FAIL/STOP entry for this id -> reissue under aw.py next-id T (F-44)" for i in dict.fromkeys(ids) if re.search(rf"^## {re.escape(i)} \|[^|\n]*\| (FAIL|STOP)\b", wtxt, re.M)]  # S-157 (P-40)
-        done = {i for i in ids if re.search(rf"^## {re.escape(i)} \|.*(PASS|ACCEPTED)", wtxt, re.M)}; prev = 0
+        last = {m2.group(1): m2.group(2) for m2 in re.finditer(r"^## ((?:T|CHK|SPEC)-\d{3,5}) \|[^|\n]*\| (\w+)", wtxt, re.M)}  # S-200 (AUD-191): last heading per id, STATUS = 3rd field
+        done = {i for i, st in last.items() if st in ("PASS", "ACCEPTED")}; prev = 0
         cards = []
         for cid, ks in items:
             cp = card_path(cid)
