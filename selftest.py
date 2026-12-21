@@ -1249,6 +1249,13 @@ def section_gaps_mod2(work: Path):
           rc == 0 and last(out) == "LEARN SUGGEST 1" and "repeated-feedback | 'same topic' x2, ARCHITECT_FEEDBACK.md:1" in out
           and "unstable-card" not in out and "empty-pass" not in out and "Traceback" not in out, out)
 
+    # S-188 (AUD-180): learn.py reads the bullet shape `- AUD-NNN (SEV, ...): ... STATUS OPEN.` as a finding row (the old `AUD-NN | SEV` pipe shape stays); kills the `or re.match(...)` alternative and the `\bSTATUS` status alternative
+    f = fx("s188_bullet")
+    put(f, ".hermes/plans/AUDIT_LEDGER.md",
+        "- AUD-901 (HIGH, MEASURED): bullet row, open. STATUS OPEN.\n- AUD-902 (LOW, MEASURED): bullet row, closed. STATUS FIXED.\nAUD-903 | HIGH | pipe row | OPEN | x\n")
+    rc, out = lrn(f)
+    check("learn.py (S-188): a bullet row `- AUD-901 (HIGH, ...) STATUS OPEN.` and a pipe row `AUD-903 | HIGH ... | OPEN` both reach open-severe (2 CRIT/HIGH OPEN, citing line 1); the bullet row `STATUS FIXED` is closed; no status-unreadable",
+          rc == 0 and "open-severe | 2 CRIT/HIGH OPEN: AUD-901, AUD-903, AUDIT_LEDGER.md:1" in out and "status-unreadable" not in out and "Traceback" not in out, out)
     # ================= learn.py: ratchet lag (floor default, >= 10, last 12 lines, FAIL last line, newest first, 6 files) =================
     d = fx("d2_floor_default")
     put(d, ".aw/ratchet.json", "{}")
@@ -2781,7 +2788,7 @@ def section_forecast(work):
     check("k13 flow.py forecast backtest band percentile: 5 days (1,0) then 30 days (1,2) -> cutoff 2026-01-29 prints `band=10-14 actual=14 HIT` (lower band edge is the 15th percentile of 10000 seven-day sums)",
           rc == 0 and "BACKTEST cutoff=2026-01-29 band=10-14 actual=14 HIT\n" in o, o)
     rc, o = fc("k14", [(2, 1), (0, 2), (1, 1), (3, 0), (1, 3), (0, 1), (2, 2), (1, 0), (0, 3), (1, 2), (5, 1), (0, 4)] * 4, today="2026-02-19")
-    check("k14 flow.py forecast RNG golden: a 48-day mixed fixture prints `BACKTEST cutoffs=28 hit=28 rate=1.00` and the exact FORECAST line (eta_p50 147, eta_p85 231, frozen scope 43, diverged=0.01 - a diverged run sorts last, not first - CALIBRATED); fixed seed, draw order and one generator per simulation",
+    check("k14 flow.py forecast RNG golden: a 48-day mixed fixture prints `BACKTEST cutoffs=28 hit=28 rate=1.00` and the exact FORECAST line (eta_p50 147, eta_p85 231, frozen scope 43, diverged=0.01 - a diverged run sorts last, not first - CALIBRATED); pins these golden numbers only, not how the generator is built or used",
           rc == 0 and "BACKTEST cutoffs=28 hit=28 rate=1.00\n" in o
           and "FORECAST open=64 pct=55.6 window=28 eta_p50_days=147 eta_p85_days=231 frozen_scope_p85_days=43 diverged=0.01 active_ratio=0.93 CALIBRATED\n" in o, o)
 
@@ -3267,7 +3274,7 @@ def main() -> int:
     aw(P, "start", "T-002")
     time.sleep(0.05)
     (P / "src/inside.py").write_text("x=3\n", encoding="utf-8", newline="")
-    for cache in (".ruff_cache/0.17.3/abc", ".mypy_cache/3.12/def"):   # a card's own lint/typecheck steps write tool caches: never an OWNS violation
+    for cache in (".ruff_cache/0.17.3/abc", ".mypy_cache/3.12/def", "graphify-out/cache/q.json", "rtk/history.db"):   # a card's own lint/typecheck steps write tool caches: never an OWNS violation (S-187: graphify/rtk write theirs on every query)
         (P / cache).parent.mkdir(parents=True, exist_ok=True); (P / cache).write_text("c\n", encoding="utf-8", newline="")
     rc, out = aw(P, "audit", "T-002", env={"OWNS": "src/inside.py"})
     check("OWNS respected -> audit PASS + ledger block",
@@ -3963,6 +3970,45 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     rc, out = aw(D, "doctor")
     check("doctor: restored kit -> PASS again (doctor never writes)", rc == 0 and "DOCTOR PASS" in out, out)
 
+    # ---- S-194 (P-11, D-150): the argv probe of doctor and the card-lint L62 rule; no default MAX_CALL number anywhere
+    code194 = ("import sys, json\nsys.path.insert(0, sys.argv[1])\nimport aw\n"
+               "lens = [len(aw._argv_script(n)) for n in aw.ARGV_LADDER]; ends = [aw._argv_script(n).endswith('echo ' + aw.ARGV_SENT) for n in aw.ARGV_LADDER]\n"
+               "full = aw._argv_probe(lambda s: aw.ARGV_SENT if aw.ARGV_SENT in s else '')\n"
+               "lost = aw._argv_probe(lambda s: aw.ARGV_SENT if len(s) <= 4000 else '')\n"
+               "none = aw._argv_probe(lambda s: None)\n"
+               "slow = aw._argv_probe(lambda s: aw.ARGV_SENT, budget=-1.0)\n"
+               "print(json.dumps([aw.ARGV_LADDER, lens, ends, full, lost, none, slow]))\n")
+    rc194, out194 = sh([sys.executable, "-I", "-B", "-c", code194, KIT / "payload/tools"], cwd=work)
+    try: lad, lens, ends, full, lost, none, slow = json.loads(out194.strip().splitlines()[-1])
+    except (ValueError, IndexError): lad, lens, ends, full, lost, none, slow = [], [], [], [], [], [], []
+    check("a194 argv probe ladder: every rung script is exactly its length, ends with the sentinel echo, top rung >= 8200 (P-11)",
+          lad == lens and lad != [] and all(ends) and max(lad) >= 8200, out194)
+    check("a194 argv probe verdicts: a bash that keeps every tail -> OK max_ok=<top>; one that truncates above 4000 -> WARN naming the exact first lost length 4001 (bisected) and max_ok=4000; a runner that answers nothing -> WARN at the first rung; a spent budget -> WARN",
+          full == ["OK", f"max_ok={max(lad)}"] and lost[0] == "WARN" and "sentinel lost at 4001 chars (max_ok=4000)" in lost[1]
+          and none[0] == "WARN" and "sentinel lost at 1000 chars (max_ok=0)" in none[1] and slow[0] == "WARN" and "probe over" in slow[1], (full, lost, none, slow))
+    ev194 = (D / "tools/kit.env").read_text(encoding="utf-8"); pk194 = (KIT / "payload/tools/kit.env").read_text(encoding="utf-8")
+    check("a194 payload kit.env ships `# MAX_CALL=` commented out and no MAX_CALL value anywhere (AGENTS.md rule 1: no default number)",
+          "\n# MAX_CALL=\n" in pk194 and not re.search(r"(?m)^\s*MAX_CALL\s*=", pk194) and "1586" not in pk194 and "1586" not in (KIT / "payload/tools/aw.py").read_text(encoding="utf-8")
+          and "1586" not in (KIT / "payload/tools/cardlint.py").read_text(encoding="utf-8"), pk194[-400:])
+    rc, out = aw(D, "doctor")
+    if "DOCTOR OK bash:" in out:
+        check("a194 doctor on a fresh install prints the argv probe line (OK max_ok=<n> or WARN naming the lost length)", re.search(r"DOCTOR (OK argv: max_ok=\d+|WARN argv: sentinel lost at \d+ chars)", out) is not None, out)
+    else:
+        skip("a194 doctor on a fresh install prints the argv probe line", "no bash found by doctor")
+    M194 = new_project(work, "maxcall194"); cp194 = M194 / ".hermes/plans/cards/T-050.md"; cp194.parent.mkdir(parents=True, exist_ok=True)
+    cp194.write_bytes(LINT_CARD_ROTE.encode("utf-8"))
+    rcU, outU = aw(M194, "card-lint", "T-050")
+    fl194 = LINT_CARD_ROTE.split("\n").index("```bash") + 1
+    body194 = "cat > src/a.py <<'EOF'\nx = 1\nEOF"; n194 = len('cd "' + M194.as_posix() + '" && ') + len(body194)
+    def withmax(v):
+        kp = M194 / "tools/kit.env"; kp.write_bytes(re.sub(rb"(?m)^MAX_CALL=.*\n?", b"", kp.read_bytes()) + f"MAX_CALL={v}\n".encode()); return aw(M194, "card-lint", "T-050")
+    rcO, outO = withmax(n194 - 1); rcE, outE = withmax(n194)
+    ne = lambda o: re.search(r"CARD-LINT \w+ errors=(\d+) warn=(\d+)", o).groups()   # the fixture card has floor ERRORs of its own (fresh project): L62 must not change that count
+    check("a194 card-lint L62: MAX_CALL unset -> exactly one `LINT INFO L62` line and the same (errors, warn) as with the key at the sent length; set one char below the sent fence -> one ERROR L62 naming the fence line, its length and MAX_CALL, errors + 1; set at the length -> no L62 line",
+          outU.count("LINT INFO L62") == 1 and "MAX_CALL unset: run aw.py doctor" in outU and "L62" not in outE and ne(outU) == ne(outE)
+          and outO.count("LINT ERROR L62") == 1 and f"LINT ERROR L62 line {fl194}: fence at line {fl194} is {n194} chars as sent" in outO and f"over MAX_CALL={n194 - 1}" in outO
+          and int(ne(outO)[0]) == int(ne(outE)[0]) + 1 and ne(outO)[1] == ne(outE)[1], (outU, outO, outE))
+
     # ---- walk safety: a junction loop must not hang the engine
     J = new_project(work, "junc")
     if os.name == "nt":
@@ -4137,6 +4183,23 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     check("t3 (S-174) stale `aw_dryrun_*` dirs of earlier runs are listed in the evidence directly after line 1 (`DRY-RUN STALE n=`) and nothing is deleted; stdout still starts with line 1",
           rc175 == 0 and ev175[0].startswith("DRY-RUN T-051 ROWS sha=") and ev175[1].startswith("DRY-RUN STALE n=") and ("    " + stale174.name) in ev175 and o175.splitlines()[0] == ev175[0], (rc175, ev175[:4], o175))
     c174.unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True); (LP / "made.txt").unlink(missing_ok=True)
+    # S-187 (AUD-179, AUD-41): the dry-run scratch copy skips SKIP_DIRS names except .git (rows read .git); a bare cardlint.dry_run copies everything
+    gd187 = LP / ".git"; had_git187 = gd187.exists(); gd187.mkdir(exist_ok=True)
+    for rel187 in (".git/s187.txt", "graphify-out/s187.txt", "rtk/s187.txt", "backups/s187.txt"): (LP / rel187).parent.mkdir(parents=True, exist_ok=True); (LP / rel187).write_text("x\n", encoding="utf-8", newline="")
+    ROW187 = "timeout --signal=KILL 30 bash -c 'for f in .git graphify-out rtk backups; do test -f $f/s187.txt && echo HAS-$f || echo NO-$f; done'"
+    c187 = lcards / "T-051.md"; c187.write_text("# T-051 - skip probe\n\n## PRE-FLIGHT\n| # | Command | Expected |\n|---|---|---|\n| 1 | `" + ROW187 + "` | `ok` |\n", encoding="utf-8", newline="")
+    rc187, o187 = aw(LP, "dry-run", "T-051"); ev187 = (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n")
+    buf187 = io.StringIO()
+    sp187 = importlib.util.spec_from_file_location("cardlint_s187", KIT / "payload/tools/cardlint.py"); m187 = importlib.util.module_from_spec(sp187); sp187.loader.exec_module(m187)   # fresh: m174._rm_tree is patched above
+    with contextlib.redirect_stdout(buf187): m187.dry_run(c187, LP)   # no skip argument: the module default copies everything
+    ev187b = (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n")
+    check("d1 (S-187) aw.py dry-run: the scratch copy keeps .git (HAS-.git) and omits graphify-out, rtk and backups (NO-...); the real tree keeps all four files",
+          rc187 == 0 and "    HAS-.git" in ev187 and all(("    NO-" + n) in ev187 for n in ("graphify-out", "rtk", "backups")) and all((LP / r).is_file() for r in (".git/s187.txt", "graphify-out/s187.txt", "rtk/s187.txt", "backups/s187.txt")), (rc187, ev187))
+    check("d2 (S-187) cardlint.dry_run called without `skip` copies every directory (the skip set comes from aw.py by value, not from a second list in cardlint)",
+          all(("    HAS-" + n) in ev187b for n in (".git", "graphify-out", "rtk", "backups")), ev187b)
+    for rel187 in ("graphify-out", "rtk"): shutil.rmtree(LP / rel187, ignore_errors=True)
+    (LP / "backups/s187.txt").unlink(missing_ok=True)
+    (gd187 / "s187.txt").unlink(missing_ok=True); (shutil.rmtree(gd187, ignore_errors=True) if not had_git187 else None); c187.unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True)
     # the owner guide's step 1.8 (BLOCK 1) must be runnable exactly as START_BLOCKS writes it
     D = new_project(work, "dry")
     aw(D, "gate", "baseline")

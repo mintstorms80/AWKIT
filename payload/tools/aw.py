@@ -38,7 +38,7 @@ import sys
 import time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; PLANS = ROOT / ".hermes/plans"; AW = ROOT / ".aw"
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "backups", "kit_stage", ".pytest_cache", ".ruff_cache", ".mypy_cache", "dist", "build", "target", "site-packages"}
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "backups", "kit_stage", ".pytest_cache", ".ruff_cache", ".mypy_cache", "dist", "build", "target", "site-packages", "graphify-out", "rtk"}   # S-187 (AUD-41, AUD-57): graphify/rtk rewrite git-ignored caches on every query
 SNAP_SKIP_ROOT = ("graphify-out/", "rtk/")  # S-34 (2.9.5): root tool caches leave the OWNS fingerprint (snap), never the secret scan (walk/files)
 MAX_SCAN = 2_000_000
 # E3: implicit frozen core - always in the manifest, a worker edit shows as FROZEN-CHANGED.
@@ -728,15 +728,16 @@ def cmd_card_lint(pos, fl, kv) -> int:
         print(f"CARD-LINT ERROR card not found: {path}"); return 2
     floor, _b = floor_now(); always = [x for x in read_env().get("ALWAYS_OWNED", DEFAULT_ALWAYS).split(",") if x]; txt = rtext(path)
     m = re.search(r"(?ms)^## DRY-RUN PROOF\s*$(.*?)(?=^## |\Z)", txt)
-    f = lint_card(path, floor, always, {"frozen": frozen_globs(), "proof": m.group(1) if m else ""})
+    mcv = read_env().get("MAX_CALL", ""); mc = int(mcv) if mcv.isdigit() else None   # S-194: no default number; unset = INFO only
+    f = lint_card(path, floor, always, {"frozen": frozen_globs(), "proof": m.group(1) if m else "", "max_call": mc, "root": ROOT.as_posix()})
     for sev, rid, ln, msg in f: print(f"LINT {sev} {rid} line {ln}: {msg}")
-    e = sum(1 for x in f if x[0] == "ERROR"); w = len(f) - e; verdict = "FAIL" if e or ("--strict" in fl and w) else "OK"; print(f"CARD-LINT {verdict} errors={e} warn={w}")
+    e = sum(1 for x in f if x[0] == "ERROR"); w = sum(1 for x in f if x[0] == "WARN"); verdict = "FAIL" if e or ("--strict" in fl and w) else "OK"; print(f"CARD-LINT {verdict} errors={e} warn={w}")
     return 0 if verdict == "OK" else 1
 def cmd_dry_run(pos, fl, kv) -> int:
     if not pos: die("usage: aw.py dry-run <card.md|T-NNN> -> bare id = .hermes/plans/cards/<ID>.md", 2)
     a = pos[0]; path = Path(a) if a.endswith(".md") else card_path(a.upper())
     if not path.is_file(): print(f"DRY-RUN ERROR card not found: {path}"); return 2
-    return dry_run(path, ROOT)
+    return dry_run(path, ROOT, SKIP_DIRS)   # S-187: the scratch copy skips every SKIP_DIRS name except .git (cardlint cannot import aw: by value)
 # ---------------------------------------------------------------- queue-check
 def _first_ran(d: dict):
     for _i, ln in _sec_lines(d, "GATE"):
@@ -866,6 +867,31 @@ def _prog_ok(prog: str, c: dict) -> str:
         p = Path(prog); p = p if p.is_absolute() else ROOT / c.get("TEST_DIR", ".") / p
         return "OK" if p.exists() else "FAIL"
     return "OK" if shutil.which(prog) else "FAIL"
+ARGV_LADDER = (1000, 2000, 4000, 8200, 12000)   # S-194 (P-11): script lengths of the `bash -c` probe; the top is >= 8200 per P-11
+ARGV_SENT = "ARGV_SENTINEL_END"
+def _argv_script(n: int) -> str:
+    """A `bash -c` script of exactly n chars: comment lines, then `echo ARGV_SENTINEL_END` as the very last line (a lost tail = no sentinel)."""
+    tail = "\necho " + ARGV_SENT; s = "#" + "x" * 78 + "\n"; k = max(0, (n - len(tail)) // len(s)); body = s * k; r = n - len(tail) - len(body)
+    return body + ("#" + "x" * (r - 1) if r > 0 else "") + tail
+def _argv_probe(run, ladder=ARGV_LADDER, budget: float = 60.0) -> tuple:
+    """run(script) -> stdout text or None (timeout/OS error). Returns (level, detail): `max_ok=<n>` when every rung kept its sentinel, else the first length that lost it."""
+    t0 = time.monotonic(); ok = 0
+    for n in ladder:
+        if time.monotonic() - t0 > budget: return ("WARN", f"probe over {int(budget)} s at {n} chars (max_ok={ok})")
+        out = run(_argv_script(n)); hi = n
+        if out is not None and ARGV_SENT not in out:   # the rung lost its tail: bisect (ok, n] to the exact first lost length
+            while hi - ok > 1 and time.monotonic() - t0 <= budget:
+                m = (ok + hi) // 2; o2 = run(_argv_script(m))
+                if o2 is not None and ARGV_SENT in o2: ok = m
+                else: hi = m
+        if out is None or ARGV_SENT not in out: return ("WARN", f"sentinel lost at {hi} chars (max_ok={ok}) -> the Author/architect may set MAX_CALL<=max_ok in tools/kit.env; cards over it lose their tail")
+        ok = n
+    return ("OK", f"max_ok={ok}")
+def _argv_run(bash: str):
+    def run(script: str):
+        try: return subprocess.run([bash, "-c", script], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=_clean_env()).stdout or ""
+        except (OSError, subprocess.SubprocessError): return None
+    return run
 def doctor_checks() -> list:
     r: list = []
     def add(level, topic, detail):
@@ -902,6 +928,7 @@ def doctor_checks() -> list:
         try: qo = subprocess.run([bash, "-c", 'x="a b"; [ "$x" = "a b" ] && echo QOK'], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=_clean_env()).stdout or ""
         except (OSError, subprocess.SubprocessError): qo = ""
         add("OK" if "QOK" in qo else "WARN", "transport", "bash -c keeps its double quotes" if "QOK" in qo else "bash -c lost its quotes")
+    if bash: lv, det = _argv_probe(_argv_run(bash)); add(lv, "argv", det)
     need = ["tools/aw.py", "tools/kit.env", "tools/gate.sh", "tools/re_audit.sh", "tools/worker_report.py", ".aw/ratchet.json",
             ".aw/frozen.txt", ".hermes/plans/AUDIT_LEDGER.md", ".hermes/plans/WORKLOG.md", ".hermes/plans/QUESTIONS.md"]
     miss = [x for x in need if not (ROOT / x).is_file()]

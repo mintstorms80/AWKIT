@@ -190,7 +190,7 @@ def _rm_tree(path: Path) -> list:
     try: shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": fix})
     except Exception: left.append(str(path))
     return left
-def dry_run(card: Path, root: Path) -> int:
+def dry_run(card: Path, root: Path, skip=()) -> int:
     """Run the card's own rows in a scratch copy of root; write gate_output/<ID>.dryrun.txt in the real tree (S-166): never stops at a nonzero rc, never invents a timeout."""
     import tempfile
     d = parse_card(rtext(card)); cid = d["id"] or card.stem; us = dry_units(d); bash = find_bash()
@@ -204,7 +204,7 @@ def dry_run(card: Path, root: Path) -> int:
     if stale: lines += [f"DRY-RUN STALE n={len(stale)}"] + ["    " + n for n in stale[:5]]
     try:
         if tmp.resolve().is_relative_to(root.resolve()): print("DRY-RUN ERROR temp dir inside the tree"); return 1
-        shutil.copytree(root, tmp / "tree", symlinks=True)
+        shutil.copytree(root, tmp / "tree", symlinks=True, ignore=shutil.ignore_patterns(*sorted(set(skip) - {".git"})) if set(skip) - {".git"} else None)   # S-187 (AUD-179): .git stays (rows read it)
         for k, (sec, ln, text) in enumerate(us, 1):
             h = f"ROW {k} {sec}:{ln} sha={hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"; why = None if "timeout --signal=KILL" in text else "no-timeout"
             if not why and DRY_ABS.search(text): why = "abs-path"
@@ -535,6 +535,15 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
     if d["status"] in ("READY", "RUNNING") and dry_units(d):   # L61 (S-167, P-41): the proof must carry the `ROWS sha=` that `aw.py dry-run <ID>` prints for the CURRENT command rows
         proof61 = "\n".join(L[dr[0]:dr[1] - 1]) if dr[0] else ""
         if f"ROWS sha={dry_sha(d)}" not in proof61: add(sev, "L61", dr[0] or d["status_line"], f"DRY-RUN PROOF lacks `ROWS sha={dry_sha(d)}` of the current command rows -> run `aw.py dry-run {d['id'] or path.stem}` and paste its first line")
+    if "max_call" in ctx:   # L62 (S-194, P-11, D-150): a fence as the worker sends it (`cd "<root>" && ` + block) over the host's argv limit can lose its tail; the number is the Author's/architect's (tools/kit.env MAX_CALL), never a default
+        mc = ctx["max_call"]
+        if mc is None: add("INFO", "L62", 1, "MAX_CALL unset: run aw.py doctor")
+        else:
+            pre62 = 'cd "' + str(ctx.get("root", "")) + '" && '
+            for a, b, lang in d["fenced"]:
+                if lang not in ("bash", "sh", "shell", "console", "```", "~~~") or not insec(a, CMD_SECS) or (dr[0] <= a < dr[1]): continue
+                n62 = len(pre62) + len("\n".join(L[a:b - 1]))
+                if n62 > mc: add("ERROR", "L62", a, f"fence at line {a} is {n62} chars as sent (`cd \"<root>\" && ` + block), over MAX_CALL={mc} -> split it into shorter blocks or `cp` a payload file")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

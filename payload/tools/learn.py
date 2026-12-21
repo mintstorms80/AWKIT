@@ -122,9 +122,9 @@ st = {}   # AUD-NN -> [severity, is_open (None = no readable status), first line
 SHAPE = re.compile(r"\bSTATUS (AUD-\d+)\s+(?:\d{4}-\d{2}-\d{2}:?\s+)?(OPEN|AUTHOR|FIXED|WONTFIX)\b")
 badl = []   # lines where `STATUS AUD-NN` occurs more often than the two shapes match (AGENTS.md:7: named, never guessed)
 for i, ln in enumerate(led, 1):
-    m = re.search(r"\b(AUD-\d+)\b\s*\|\s*(CRIT|HIGH|MED|LOW)\b(.*)", ln)
+    m = re.search(r"\b(AUD-\d+)\b\s*\|\s*(CRIT|HIGH|MED|LOW)\b(.*)", ln) or re.match(r"- (AUD-\d+) \((CRIT|HIGH|MED|LOW)\b(.*)", ln)   # S-188: the bullet shape `- AUD-NNN (SEV, ...): ... STATUS OPEN.` is a finding row too
     if m and m.group(1) not in st:
-        s = re.search(r"\|\s*(OPEN|AUTHOR|FIXED|WONTFIX)\b", m.group(3))
+        s = re.search(r"(?:\||\bSTATUS)\s*(OPEN|AUTHOR|FIXED|WONTFIX)\b", m.group(3))
         st[m.group(1)] = [m.group(2), (s.group(1) in ("OPEN", "AUTHOR")) if s else None, i]
     got = SHAPE.findall(ln)
     for sid, state in got:
