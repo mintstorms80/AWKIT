@@ -3089,7 +3089,7 @@ def section_engine(work):
 def main() -> int:
     t0 = time.time()
     given = len(sys.argv) > 1 and not sys.argv[1].startswith("-")
-    work = Path(sys.argv[1]).resolve() if given else Path(tempfile.mkdtemp(prefix="awkit_selftest_"))
+    work = Path(sys.argv[1]).resolve() if given else Path(tempfile.mkdtemp(prefix="awkit_selftest_")).resolve()  # resolve: an 8.3 TEMP (RUNNER~1) breaks a194/l15c
     scratch = None if given else work   # only a dir this run made is this run's to remove
     work.mkdir(parents=True, exist_ok=True)
     print(f"awkit selftest | kit={KIT} | python={sys.version.split()[0]} | bash={BASH or 'NONE'} | work={work}")
