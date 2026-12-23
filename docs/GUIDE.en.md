@@ -65,6 +65,7 @@ See: `DOCTOR PASS warn=<n> fail=0`. WARNs on a fresh install are not failures: `
 `gitignore` when you create a `.gitignore` with `.env`, `backups/`, `kit_stage/` (the installer never touches yours); `wsl-bash`
 (Windows with WSL only) means a `bash` outside git-bash is WSL: replace `bash tools/gate.sh X` with
 `python3 -I -B tools/aw.py gate X` and `bash tools/re_audit.sh X` with `python3 -I -B tools/aw.py audit X` (the scripts only call these).
+`argv` (Windows): `bash` cuts commands over `max_ok`; you may set `MAX_CALL` (`tools/kit.env`) up to it.
 Instead: any `DOCTOR FAIL <topic>: ...` -> fix exactly that topic before anything else (python, `PY`, `TEST_CMD`, kit
 files). `DOCTOR FAIL TEST_CMD: <prog> not found -> TEST_CMD will fail with exit=127` -> the project's test runner is not the one
 in `kit.env`.

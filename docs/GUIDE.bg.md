@@ -66,6 +66,7 @@ python3 -I -B tools/aw.py doctor
 `gitignore` - когато създадеш `.gitignore` с `.env`, `backups/`, `kit_stage/` (инсталаторът не пипа твоя); `wsl-bash` (само
 Windows с WSL) значи, че `bash` извън git-bash е WSL: замени `bash tools/gate.sh X` с `python3 -I -B tools/aw.py gate X`,
 а `bash tools/re_audit.sh X` с `python3 -I -B tools/aw.py audit X` (скриптовете само ги викат).
+`argv` (Windows): `bash` реже команди над `max_ok`; може `MAX_CALL` (`tools/kit.env`) до толкова.
 Иначе: всеки `DOCTOR FAIL <тема>: ...` -> оправи точно тази тема преди всичко друго (python, `PY`, `TEST_CMD`, файловете
 на комплекта). `DOCTOR FAIL TEST_CMD: <програма> not found -> TEST_CMD will fail with exit=127` -> тестовата команда не е
 тази, която проектът ползва.
