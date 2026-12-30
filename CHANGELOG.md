@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 2.9.17 - 2026-12-24 (M-28; AUD-199, AUD-200)
+- `payload/tools/aw.py`, `selftest.py` (S-246; AUD-199): `next-id` counts a register row written `- AUD-N (...)` as well as `- AUD-N | ...`, for every id kind; before, it could give an id that was in use. An id inside prose still does not count. New case nid1.
+- `.gitattributes` (new, S-246; AUD-200): text files are LF in every checkout, so a clone with `core.autocrlf=true` passes the selftest; `upgrade_kit.cmd` is not converted and stays CRLF.
+- `selftest.py` (S-246; AUD-200): without a git history (the zip, a plain copy) the cases that install an older version out of the git log (27 of them) are SKIP with the reason printed; before, the selftest stopped there.
+- `selftest.py` (S-246): case c8 takes the new kit.env keys out of the old project before the upgrade; with 2.9.16 as the older version there was no key left to append and the case failed.
+
 ## 2.9.16 - 2026-12-24 (M-28)
 - `selftest.py` (S-244): the suite no longer reads the roles installed on the machine that runs it (its child processes get an empty home folder; git keeps its global config). Before, case d1 failed wherever the roles were installed.
 - `payload/tools/kit.env`, `init_project.py`, `upgrade_project.py`, `upgrade_kit.cmd`, `start_architect.cmd`, `start_worker.cmd`, `README.md`, `docs/`, `dev/`, `selftest.py` (S-236): no personal path or name is left outside this history (case o1 holds the allowed list). `KIT_HOME` is written at install from the folder of the kit; a project keeps its own line on upgrade, a project without the line gets the upgrading kit's folder; `UPGRADE_KIT.cmd` with no folder known says what to set. New empty keys `PROFILE_CARDS`, `PROFILE_WORKER`, `PROFILE_HELPER`, `PROFILE_CONDUCTOR`, `DSH_MODEL_CARDS`, `DSH_MODEL_WORKER`, `DSH_MODEL_HELPER`; `START_ARCHITECT.cmd` and `START_WORKER.cmd` take their Hermes profile from kit.env.

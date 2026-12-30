@@ -636,7 +636,7 @@ def next_id(kind: str = "T") -> str:
         except OSError: continue
         # only REGISTER shapes count: a heading row, a card title "# T-001 - ...", a table row. Prose quoting an id is not a used id.
         for line in txt.splitlines():
-            m2 = re.match(r"\s*(?:(?:#+\s*|\|\s*)(?:\d{4}-\d{2}-\d{2}\s*\|?\s*)?|-\s+(?=" + re.escape(kind) + r"-\d{1,5}\s*\|))?(" + re.escape(kind) + r")-(\d{1,5})(?![0-9])", line)
+            m2 = re.match(r"\s*(?:(?:#+\s*|\|\s*)(?:\d{4}-\d{2}-\d{2}\s*\|?\s*)?|-\s+(?=" + re.escape(kind) + r"-\d{1,5}\s*[|(]))?(" + re.escape(kind) + r")-(\d{1,5})(?![0-9])", line)
             if m2: used.add(int(m2.group(2)))
     bdir = PLANS / "backups"
     if bdir.is_dir(): used.update(int(m.group(1)) for m in (rx.match(d.name) for d in bdir.iterdir()) if m)

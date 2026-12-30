@@ -2383,14 +2383,18 @@ def section_portable(work: Path, kit: Path = KIT):
         rc_, out_ = sh([sys.executable, "-I", "-B", kit / "upgrade_project.py", d, "--apply"], env=genv)
         return f.read_bytes(), rc_, out_
 
-    own = b"KIT_HOME=D:/my old kit\r\n"
-    after, rc, out = project("portable_keep", lambda b: re.sub(rb"(?m)^KIT_HOME=.*\n", lambda m: own, b))
-    check("o4 upgrade keeps an existing KIT_HOME line byte for byte", rc == 0 and after.count(own) == 1 and after.count(b"KIT_HOME=") == 1,
-          (rc, [ln for ln in after.split(b"\n") if ln.startswith(b"KIT_HOME")], out[-200:]))
-    after, rc, out = project("portable_add", lambda b: re.sub(rb"(?m)^(KIT_HOME|PROFILE_CARDS)=.*\n", b"", b))
-    check("o5 upgrade adds a missing KIT_HOME with the kit's folder and a missing PROFILE_CARDS empty",
-          rc == 0 and f"\nKIT_HOME={kit.resolve().as_posix()}\n".encode() in after.replace(b"\r\n", b"\n") and b"\nPROFILE_CARDS=\n" in after.replace(b"\r\n", b"\n"),
-          (rc, after[-300:], out[-200:]))
+    if (kit / ".git").exists():
+        own = b"KIT_HOME=D:/my old kit\r\n"
+        after, rc, out = project("portable_keep", lambda b: re.sub(rb"(?m)^KIT_HOME=.*\n", lambda m: own, b))
+        check("o4 upgrade keeps an existing KIT_HOME line byte for byte", rc == 0 and after.count(own) == 1 and after.count(b"KIT_HOME=") == 1,
+              (rc, [ln for ln in after.split(b"\n") if ln.startswith(b"KIT_HOME")], out[-200:]))
+        after, rc, out = project("portable_add", lambda b: re.sub(rb"(?m)^(KIT_HOME|PROFILE_CARDS)=.*\n", b"", b))
+        check("o5 upgrade adds a missing KIT_HOME with the kit's folder and a missing PROFILE_CARDS empty",
+              rc == 0 and f"\nKIT_HOME={kit.resolve().as_posix()}\n".encode() in after.replace(b"\r\n", b"\n") and b"\nPROFILE_CARDS=\n" in after.replace(b"\r\n", b"\n"),
+              (rc, after[-300:], out[-200:]))
+    else:
+        for cid in ("o4", "o5"):
+            skip(f"{cid} upgrade keeps or adds KIT_HOME", NO_HISTORY)
     tpl = (kit / "payload/.hermes/plans/TASK_CARD.template.md").read_text(encoding="utf-8")
     rows = [(int(s), cmd) for s, cmd in re.findall(r"(?m)^\| \d+ \| .*?`timeout --signal=KILL (\d+) ([^`]+)`", tpl)]
     bad = [r for r in rows if r[0] > 590 or (r[0] < 300 and re.search(r"(gate|re_audit)\.sh", r[1]))]
@@ -2426,6 +2430,92 @@ def section_shape(work):
     check("card template (S-43, S-56): all 8 command rows and both BACKUP lines start with `timeout --signal=KILL <sec> <command>`", len(rows) == 8 and not bad and len(bk) == 2 and not bkbad, (len(rows), bad, bk, bkbad))
 
 
+NEEDS_HISTORY = ("u1", "u15", "u2", "u3", "u4", "u5", "u6", "u8", "u9", "u13", "u14", "u16", "u17", "u7", "c1", "c2", "c3", "c4", "c8", "c6", "c5", "c7",
+                 "u10", "u11", "u12")   # the section_upgrade cases that install an older kit version out of the kit's git log
+NO_HISTORY = "the kit folder has no .git (a zip or a plain copy): no older version to take from the git log"
+
+
+def section_launchers(work, genv):
+    """The section_upgrade cases that need no kit history: u18, u19, p2 (with S-122, S-125, S-126), p1, u20."""
+    INIT, SETUP, py = str(KIT / "init_project.py"), str(KIT / "setup_project.py"), sys.executable
+    if os.name == "nt":
+        e_dd = {k: v for k, v in os.environ.items() if k != "AW_KIT_HOME"}
+        r_00 = subprocess.run(["cmd", "/c", str(KIT / "upgrade_kit.cmd")], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60, env=e_dd)
+        check("u18 upgrade_kit.cmd double-clicked in the kit folder (no project folder) says to drag the project folder onto it and exits 1",
+              r_00.returncode == 1 and "drag the project folder onto upgrade_kit.cmd" in r_00.stdout and "KIT-UPGRADE" not in r_00.stdout, r_00.stdout[-300:])
+    else:
+        skip("u18 upgrade_kit.cmd without a project folder", "cmd.exe exists only on Windows")
+
+    bare = [f"{c.name}:{i}" for c in sorted(KIT.glob("*.cmd")) for i, ln in enumerate(c.read_text(encoding="utf-8", errors="replace").splitlines(), 1)
+            if re.match(r"\s*%PY%\s", ln)]
+    check("u19 every %PY% line of the kit launchers starts with `call` (a python.cmd shim first on PATH ends a batch file that runs it bare: measured, u17 stopped after the dry-run)",
+          not bare, bare)
+
+    # p2: setup_project.py installs START_PLAN.cmd, UPGRADE_KIT.cmd and START_PLAN_PROMPT.md (forbidding cards)
+    SP = work / "setup_plan_test"
+    SP.mkdir(parents=True, exist_ok=True)
+    rc_sp, out_sp = sh([py, "-B", SETUP, str(SP), "setup_plan_test"], cwd=SP, env=genv)
+    spp = SP / ".hermes/START_PLAN_PROMPT.md"
+    spp_txt = spp.read_text(encoding="utf-8") if spp.is_file() else ""
+    check("p2 setup_project.py installs START_PLAN.cmd, UPGRADE_KIT.cmd and .hermes/START_PLAN_PROMPT.md (which forbids writing cards/queues and points to START_ARCHITECT.cmd)",
+          rc_sp == 0 and (SP / "START_PLAN.cmd").is_file() and (SP / "UPGRADE_KIT.cmd").is_file()
+          and spp.is_file() and "Never write cards, queues" in spp_txt and "START_ARCHITECT.cmd" in spp_txt, (rc_sp, spp_txt[:200]))
+    check("S-122 setup_project.py: the generated START_PLAN_PROMPT.md names the card model as MODEL_CARDS from tools/kit.env on both lines (PIPELINE and /model line), no `CARD ENGINEER = claude-opus-5-5`, no `/model line = ` with claude-opus-5-5, no hard-coded model",
+          rc_sp == 0 and "CARD ENGINEER = claude-opus-5-5" not in spp_txt and "/model line = `claude-opus-5-5" not in spp_txt
+          and "CARD ENGINEER = `tools/kit.env` MODEL_CARDS at EFFORT_DEFAULT/EFFORT_HARD" in spp_txt and "/model line = `<tools/kit.env MODEL_CARDS> " in spp_txt, ascii(spp_txt[spp_txt.find("PIPELINE"):][:260]))
+    spp_lines = [l for l in spp_txt.splitlines() if l.startswith(("PIPELINE:", "FINISH:"))]
+    check("S-125 setup_project.py: the generated START_PLAN_PROMPT.md PIPELINE line names the strategist as MODEL_PLAN at EFFORT_PLAN from tools/kit.env, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
+          rc_sp == 0 and len(spp_lines) == 2 and "STRATEGIST = you, `tools/kit.env` MODEL_PLAN at EFFORT_PLAN" in spp_lines[0]
+          and not any("claude-" in l for l in spp_lines), ascii(spp_lines))
+    spp_r1 = [l for l in spp_txt.splitlines() if l.startswith("1. every Chain id")]
+    check("S-126 setup_project.py: the generated START_PLAN_PROMPT.md route-1 line holds the P-31 accept-scope clause (`audit <ID> --check`, `P-31`), the FINISH line holds `the launcher passes it`, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
+          rc_sp == 0 and len(spp_r1) == 1 and "audit <ID> --check" in spp_r1[0] and "P-31" in spp_r1[0]
+          and len(spp_lines) == 2 and "the launcher passes it" in spp_lines[1] and not any("claude-" in l for l in spp_lines), ascii(spp_r1 + spp_lines[1:]))
+
+    # p1: start_plan.cmd passes -m from MODEL_PLAN, and when empty falls back to default model
+    fbin = work / "fakebin_plan"
+    fbin.mkdir(exist_ok=True)
+    (fbin / "hermes.cmd").write_bytes(b'@echo off\r\n>"%AW_FAKE_OUT%" echo %*\r\n')
+    path_ = str(fbin) + os.pathsep + str(Path(py).parent) + os.pathsep + os.environ.get("PATH", "")
+    fout = work / "fake_plan_out.txt"
+    def run_plan_cmd(extra=None):
+        fout_i = work / f"fake_plan_{len(os.listdir(work))}.txt"
+        e_ = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("AW_")}
+        e_.update({"PATH": path_, "AW_FAKE_OUT": str(fout_i)})
+        e_.update(extra or {})
+        e_["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
+        subprocess.run(["cmd", "/c", str(SP / "START_PLAN.cmd")], cwd=str(SP), env=e_, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        return fout_i.read_text(encoding="utf-8", errors="replace").strip() if fout_i.exists() else ""
+    p_def = run_plan_cmd()
+    ke_sp = (SP / "tools/kit.env").read_text(encoding="utf-8")
+    (SP / "tools/kit.env").write_text(ke_sp.replace("MODEL_PLAN=", "MODEL_PLAN=claude-opus-5-5"), encoding="utf-8", newline="\n")
+    p_set = run_plan_cmd()
+    check("p1 START_PLAN.cmd passes -m from MODEL_PLAN in tools/kit.env (claude-opus-5-5), and when MODEL_PLAN is empty falls back to the default model (claude-sonnet-5-6)",
+          "-m claude-sonnet-5-6" in p_def and "START_PLAN_PROMPT.md" in p_def
+          and "-m claude-opus-5-5" in p_set and "START_PLAN_PROMPT.md" in p_set, (p_def, p_set))
+
+    # u20 (S-09): a same-version kit hotfix (aw.py changed after the KIT_VERSION X commit, still X) is REPLACE on the next upgrade, not LOCAL
+    hk = work / "u20_kit"
+    shutil.copytree(KIT, hk, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+    hgit = lambda *a: subprocess.run(["git", "-C", str(hk), "-c", "user.name=T", "-c", "user.email=t@e", "-c", "core.autocrlf=false", *a], check=True, capture_output=True, env=genv)
+    (hk / "payload/.aw/KIT_VERSION").write_text("2.99.1\n", encoding="utf-8", newline="\n")
+    hgit("init", "-q"); hgit("add", "-A"); hgit("commit", "-q", "-m", "X")
+    (hk / "payload/tools/aw.py").write_bytes((hk / "payload/tools/aw.py").read_bytes() + b"# same-version hotfix\n")
+    hgit("commit", "-q", "-am", "hotfix, still X")
+    p20 = work / "upg_u20"
+    subprocess.run([py, "-I", "-B", str(hk / "init_project.py"), str(p20), "--name", "u20", "--lang", "bg", "--owner", "Owner"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(p20), "init", "-q"], check=True, env=genv)
+    subprocess.run(["git", "-C", str(p20), "add", "-A"], check=True, env=genv)
+    subprocess.run(["git", "-C", str(p20), "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init"], check=True, env=genv)
+    (hk / "payload/.aw/KIT_VERSION").write_text("2.99.2\n", encoding="utf-8", newline="\n")
+    (hk / "payload/tools/aw.py").write_bytes((hk / "payload/tools/aw.py").read_bytes() + b"# the 2.99.2 change\n")
+    hgit("commit", "-q", "-am", "Y")
+    rc20, out20 = sh([py, "-I", "-B", str(hk / "upgrade_project.py"), str(p20)])
+    check("u20 upgrade_project.py (S-09): a project installed from a kit commit that changed tools/aw.py after the KIT_VERSION 2.99.1 commit (still 2.99.1) gets `REPLACE tools/aw.py` and `local=0` on the 2.99.2 upgrade",
+          rc20 == 0 and "REPLACE tools/aw.py" in out20.splitlines() and "KIT-UPGRADE PLAN from=2.99.1 to=2.99.2" in out20 and " local=0 " in out20, [x for x in out20.splitlines() if not x.startswith("SAME ")])
+
+
 def section_upgrade(work):
     """M-06 (2.9.0): upgrade_project.py (u1-u16) and start_plan.cmd / START_PLAN_PROMPT.md (p1-p2); 2.9.1: upgrade_kit.cmd from the kit folder (u17-u18)."""
     CUR = (KIT / "payload/.aw/KIT_VERSION").read_text(encoding="utf-8").strip()
@@ -2437,6 +2527,11 @@ def section_upgrade(work):
     cfg = work / "upg_gitconfig"
     cfg.write_text("[user]\n\tname = Test\n\temail = t@e.invalid\n", encoding="utf-8", newline="\n")
     genv = {"GIT_CONFIG_GLOBAL": str(cfg)}
+    section_launchers(work, genv)
+    if not (KIT / ".git").exists():   # the same test as upgrade_project.git_versions()
+        for cid in NEEDS_HISTORY:
+            skip(f"{cid} upgrade of an installed project", NO_HISTORY)
+        return
 
     def export_ver(ver, dst):
         shas = subprocess.check_output(["git", "-C", str(KIT), "log", "--format=%h", "--", "payload/.aw/KIT_VERSION"], text=True).split()
@@ -2562,18 +2657,8 @@ def section_upgrade(work):
         check("u17 upgrade_kit.cmd in the kit folder upgrades the project folder dragged onto it (%1): dry-run, then --apply, KIT_VERSION = the kit's",
               "KIT-UPGRADE PLAN from=2.8.4" in r_dd.stdout and "KIT-UPGRADE DONE from=2.8.4" in r_dd.stdout
               and (Pdd / ".aw/KIT_VERSION").read_text(encoding="utf-8").strip() == CUR and (Pdd / "UPGRADE_KIT.cmd").is_file(), (r_dd.returncode, r_dd.stdout[-400:]))
-        r_00 = subprocess.run(["cmd", "/c", str(KIT / "upgrade_kit.cmd")], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=60, env=e_dd)
-        check("u18 upgrade_kit.cmd double-clicked in the kit folder (no project folder) says to drag the project folder onto it and exits 1",
-              r_00.returncode == 1 and "drag the project folder onto upgrade_kit.cmd" in r_00.stdout and "KIT-UPGRADE" not in r_00.stdout, r_00.stdout[-300:])
     else:
         skip("u17 upgrade_kit.cmd drag-and-drop", "cmd.exe exists only on Windows")
-        skip("u18 upgrade_kit.cmd without a project folder", "cmd.exe exists only on Windows")
-
-    bare = [f"{c.name}:{i}" for c in sorted(KIT.glob("*.cmd")) for i, ln in enumerate(c.read_text(encoding="utf-8", errors="replace").splitlines(), 1)
-            if re.match(r"\s*%PY%\s", ln)]
-    check("u19 every %PY% line of the kit launchers starts with `call` (a python.cmd shim first on PATH ends a batch file that runs it bare: measured, u17 stopped after the dry-run)",
-          not bare, bare)
 
     # u7: CRLF project stays CRLF
     Pcrlf = make_old("2.8.1", "u_crlf", crlf=True)
@@ -2618,6 +2703,9 @@ def section_upgrade(work):
                 have = set(re.findall(r"(?m)^([A-Z_][A-Z0-9_]*)=", ke.read_text(encoding="utf-8")))
                 want = re.findall(r"(?m)^([A-Z_][A-Z0-9_]*)=", (KIT / "payload/tools/kit.env").read_text(encoding="utf-8"))
                 ke.write_bytes(ke.read_bytes() + "".join(f"{k}=\n" for k in want if k not in have).encode("utf-8"))
+            else:   # c8 needs keys to append whatever version PV is: from 2.9.16 on the old project already has them
+                ke = p / "tools/kit.env"
+                ke.write_bytes(re.sub(rb"(?m)^(?:" + "|".join(NEW_ENV_KEYS).encode() + rb")=.*\r?\n", b"", ke.read_bytes()))
             if baseline:
                 rcb, ob = aw(p, "integrity", "--write-baseline", "--i-am-architect")
                 if tamper:
@@ -2711,70 +2799,6 @@ def section_upgrade(work):
     r12, o12 = sh([py, "-I", "-B", UPG, str(P_new), "--apply"])
     check("u12 refuses a target newer than the kit (exit 2, REFUSED:, nothing written)",
           r12 == 2 and "REFUSED:" in o12 and "is newer than kit" in o12 and tree_sha(P_new) == sha_nw, o12)
-
-    # p2: setup_project.py installs START_PLAN.cmd, UPGRADE_KIT.cmd and START_PLAN_PROMPT.md (forbidding cards)
-    SP = work / "setup_plan_test"
-    SP.mkdir(parents=True, exist_ok=True)
-    rc_sp, out_sp = sh([py, "-B", SETUP, str(SP), "setup_plan_test"], cwd=SP, env=genv)
-    spp = SP / ".hermes/START_PLAN_PROMPT.md"
-    spp_txt = spp.read_text(encoding="utf-8") if spp.is_file() else ""
-    check("p2 setup_project.py installs START_PLAN.cmd, UPGRADE_KIT.cmd and .hermes/START_PLAN_PROMPT.md (which forbids writing cards/queues and points to START_ARCHITECT.cmd)",
-          rc_sp == 0 and (SP / "START_PLAN.cmd").is_file() and (SP / "UPGRADE_KIT.cmd").is_file()
-          and spp.is_file() and "Never write cards, queues" in spp_txt and "START_ARCHITECT.cmd" in spp_txt, (rc_sp, spp_txt[:200]))
-    check("S-122 setup_project.py: the generated START_PLAN_PROMPT.md names the card model as MODEL_CARDS from tools/kit.env on both lines (PIPELINE and /model line), no `CARD ENGINEER = claude-opus-5-5`, no `/model line = ` with claude-opus-5-5, no hard-coded model",
-          rc_sp == 0 and "CARD ENGINEER = claude-opus-5-5" not in spp_txt and "/model line = `claude-opus-5-5" not in spp_txt
-          and "CARD ENGINEER = `tools/kit.env` MODEL_CARDS at EFFORT_DEFAULT/EFFORT_HARD" in spp_txt and "/model line = `<tools/kit.env MODEL_CARDS> " in spp_txt, ascii(spp_txt[spp_txt.find("PIPELINE"):][:260]))
-    spp_lines = [l for l in spp_txt.splitlines() if l.startswith(("PIPELINE:", "FINISH:"))]
-    check("S-125 setup_project.py: the generated START_PLAN_PROMPT.md PIPELINE line names the strategist as MODEL_PLAN at EFFORT_PLAN from tools/kit.env, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
-          rc_sp == 0 and len(spp_lines) == 2 and "STRATEGIST = you, `tools/kit.env` MODEL_PLAN at EFFORT_PLAN" in spp_lines[0]
-          and not any("claude-" in l for l in spp_lines), ascii(spp_lines))
-    spp_r1 = [l for l in spp_txt.splitlines() if l.startswith("1. every Chain id")]
-    check("S-126 setup_project.py: the generated START_PLAN_PROMPT.md route-1 line holds the P-31 accept-scope clause (`audit <ID> --check`, `P-31`), the FINISH line holds `the launcher passes it`, and neither the PIPELINE nor the FINISH line holds a `claude-` model name",
-          rc_sp == 0 and len(spp_r1) == 1 and "audit <ID> --check" in spp_r1[0] and "P-31" in spp_r1[0]
-          and len(spp_lines) == 2 and "the launcher passes it" in spp_lines[1] and not any("claude-" in l for l in spp_lines), ascii(spp_r1 + spp_lines[1:]))
-
-    # p1: start_plan.cmd passes -m from MODEL_PLAN, and when empty falls back to default model
-    fbin = work / "fakebin_plan"
-    fbin.mkdir(exist_ok=True)
-    (fbin / "hermes.cmd").write_bytes(b'@echo off\r\n>"%AW_FAKE_OUT%" echo %*\r\n')
-    path_ = str(fbin) + os.pathsep + str(Path(py).parent) + os.pathsep + os.environ.get("PATH", "")
-    fout = work / "fake_plan_out.txt"
-    def run_plan_cmd(extra=None):
-        fout_i = work / f"fake_plan_{len(os.listdir(work))}.txt"
-        e_ = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("AW_")}
-        e_.update({"PATH": path_, "AW_FAKE_OUT": str(fout_i)})
-        e_.update(extra or {})
-        e_["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
-        subprocess.run(["cmd", "/c", str(SP / "START_PLAN.cmd")], cwd=str(SP), env=e_, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        return fout_i.read_text(encoding="utf-8", errors="replace").strip() if fout_i.exists() else ""
-    p_def = run_plan_cmd()
-    ke_sp = (SP / "tools/kit.env").read_text(encoding="utf-8")
-    (SP / "tools/kit.env").write_text(ke_sp.replace("MODEL_PLAN=", "MODEL_PLAN=claude-opus-5-5"), encoding="utf-8", newline="\n")
-    p_set = run_plan_cmd()
-    check("p1 START_PLAN.cmd passes -m from MODEL_PLAN in tools/kit.env (claude-opus-5-5), and when MODEL_PLAN is empty falls back to the default model (claude-sonnet-5-6)",
-          "-m claude-sonnet-5-6" in p_def and "START_PLAN_PROMPT.md" in p_def
-          and "-m claude-opus-5-5" in p_set and "START_PLAN_PROMPT.md" in p_set, (p_def, p_set))
-
-    # u20 (S-09): a same-version kit hotfix (aw.py changed after the KIT_VERSION X commit, still X) is REPLACE on the next upgrade, not LOCAL
-    hk = work / "u20_kit"
-    shutil.copytree(KIT, hk, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
-    hgit = lambda *a: subprocess.run(["git", "-C", str(hk), "-c", "user.name=T", "-c", "user.email=t@e", "-c", "core.autocrlf=false", *a], check=True, capture_output=True, env=genv)
-    (hk / "payload/.aw/KIT_VERSION").write_text("2.99.1\n", encoding="utf-8", newline="\n")
-    hgit("init", "-q"); hgit("add", "-A"); hgit("commit", "-q", "-m", "X")
-    (hk / "payload/tools/aw.py").write_bytes((hk / "payload/tools/aw.py").read_bytes() + b"# same-version hotfix\n")
-    hgit("commit", "-q", "-am", "hotfix, still X")
-    p20 = work / "upg_u20"
-    subprocess.run([py, "-I", "-B", str(hk / "init_project.py"), str(p20), "--name", "u20", "--lang", "bg", "--owner", "Owner"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(p20), "init", "-q"], check=True, env=genv)
-    subprocess.run(["git", "-C", str(p20), "add", "-A"], check=True, env=genv)
-    subprocess.run(["git", "-C", str(p20), "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init"], check=True, env=genv)
-    (hk / "payload/.aw/KIT_VERSION").write_text("2.99.2\n", encoding="utf-8", newline="\n")
-    (hk / "payload/tools/aw.py").write_bytes((hk / "payload/tools/aw.py").read_bytes() + b"# the 2.99.2 change\n")
-    hgit("commit", "-q", "-am", "Y")
-    rc20, out20 = sh([py, "-I", "-B", str(hk / "upgrade_project.py"), str(p20)])
-    check("u20 upgrade_project.py (S-09): a project installed from a kit commit that changed tools/aw.py after the KIT_VERSION 2.99.1 commit (still 2.99.1) gets `REPLACE tools/aw.py` and `local=0` on the 2.99.2 upgrade",
-          rc20 == 0 and "REPLACE tools/aw.py" in out20.splitlines() and "KIT-UPGRADE PLAN from=2.99.1 to=2.99.2" in out20 and " local=0 " in out20, [x for x in out20.splitlines() if not x.startswith("SAME ")])
-
 
 def section_learn(work):
     """M-07 (2.9.0): learn.py kit-behind / stale-proposal (l1-l3) and dev/harvest.py (h1-h4)."""
@@ -3255,6 +3279,12 @@ def section_ids(work):
     _rc, out = aw(G, "next-id", "AUD")
     check("next-id (S-03): a `- AUD-13 | MED | x` bullet registers AUD-13; `- see AUD-98 | y` and `see AUD-99` do not -> `next-id AUD` prints AUD-14",
           out.strip().splitlines()[-1:] == ["AUD-14"], out)
+    H = new_project(work, "ids_paren")   # AUD-199: the `- AUD-NNN (LOW, ...)` form of a register row
+    led = H / ".hermes/plans/AUDIT_LEDGER.md"
+    led.write_bytes(led.read_bytes() + b"\n- AUD-21 (LOW, MEASURED): x\n- T-041 (done): x\n- see AUD-98 (y)\nsee AUD-99 (z)\n")
+    got = [aw(H, "next-id", k)[1].strip().splitlines()[-1:] for k in ("AUD", "T")]
+    check("nid1 next-id (AUD-199): `- AUD-21 (LOW, ...)` and `- T-041 (done)` register their ids, an id inside prose does not -> AUD-22 and T-042",
+          got == [["AUD-22"], ["T-042"]], got)
 
 
 def section_audit_rerun(work):
