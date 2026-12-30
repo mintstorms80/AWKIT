@@ -9,6 +9,7 @@ A FIND item is a question with the places to look: search (several patterns and 
 
 ## Report
 Per item: its number, exit code and raw last lines (at most 15; for a passing check only its verdict line), nothing interpreted, nothing summarised away. The reader pays far more per token than you: whole report at most 6000 characters; if raw output is longer, save it in the temporary folder and give the path and line count.
+Give the result once, as your final answer, never also by a message: a sent copy only wakes the reader a second time.
 An item that fails or cannot run: report it as FAILED with the raw error and continue with the next item. Never ask the AUTHOR; never wait for a reply.
 Last line: `HELPER DONE <n ok> / <n failed>`.
 

@@ -65,7 +65,7 @@ See: `DOCTOR PASS warn=<n> fail=0`. WARNs on a fresh install are not failures: `
 `gitignore` when you create a `.gitignore` with `.env`, `backups/`, `kit_stage/` (the installer never touches yours); `wsl-bash`
 (Windows with WSL only) means a `bash` outside git-bash is WSL: replace `bash tools/gate.sh X` with
 `python3 -I -B tools/aw.py gate X` and `bash tools/re_audit.sh X` with `python3 -I -B tools/aw.py audit X` (the scripts only call these).
-`argv` (Windows): `bash` cuts commands over `max_ok`; you may set `MAX_CALL` (`tools/kit.env`) up to it.
+`argv` (Windows): `bash` cuts calls over `max_ok`; `MAX_CALL` (`tools/kit.env`) may go up to it.
 Instead: any `DOCTOR FAIL <topic>: ...` -> fix exactly that topic before anything else (python, `PY`, `TEST_CMD`, kit
 files). `DOCTOR FAIL TEST_CMD: <prog> not found -> TEST_CMD will fail with exit=127` -> the project's test runner is not the one
 in `kit.env`.
@@ -134,7 +134,7 @@ protect.
 | 2 | answer the question | terminal | `ANSWERED Q-NNN` |
 | 3 | paste **BLOCK Q** (the queue) | worker | exactly ONE line, or `QUEUE DONE ...` |
 | 4 | paste the worker's line into the architect | strong model | verified numbers, an `ARCH-ACCEPT` ledger row, the next block |
-| 5 | the architect raises the floor, once per queue | strong model | `RATCHET min_tests=<final>` from the queue's `Chain:` line |
+| 5 | the architect raises the floor, once per accept | strong model | `RATCHET min_tests=<final>` from the queue's `Chain:` line |
 
 All blocks live in `.hermes/plans/START_BLOCKS.md` - you paste them, you do not write them: **BLOCK 0** - the architect's first
 session in a new or existing project (survey, questions, 1.4-1.6, first queue); **BLOCK 1** - the worker's dry run (1.8);
@@ -158,9 +158,7 @@ A **FAIL** block is at most 20 lines: the failing command, its exit code, the la
 `ASKED Q-NNN`. A **STOP** is one line: `STOP: <key> missing in <path>. Need: <value>.` Those two are the system working,
 not failing.
 
-**Who raises the ratchet:** only the architect, only once, only after the WHOLE queue PASSes, to the `final=` value of the
-queue's `Chain:` line. The worker never runs `--raise`. Raising between two cards of one queue makes an unattended queue
-stop on correct code, so it is a bug, not a habit.
+**Who raises the ratchet:** only the architect once per accept: after the whole queue PASSes, or a step without one, never mid-queue. Value: `final=` of `Chain:`, or one step's count. The worker never runs `--raise`. Mid-queue raise: a bug.
 
 Answering a worker question is the only command you type yourself:
 ```
@@ -178,7 +176,7 @@ Symptom cells quote the literal line the tool prints; the numbers inside them ar
 | Worker failed a card | `FAIL T-003 at=step#4 exit=1`, <= 20 lines, `ASKED Q-004` | Give the block to the architect. It classifies: card bug, environment, real defect, or your decision. Never say "try again". |
 | Worker asked a question | `ASKED Q-005`, REPORT shows `open questions: 1` | Answer it (`answer Q-005 "..."`), or let the architect answer a technical one. Domain/money/legal = yours. |
 | Gate fell below the floor | `GATE FAIL count=607 min=612 reason=count<612` | Tests disappeared. Do not lower the floor: the architect finds the diff and the test comes back. |
-| A file outside OWNS changed | `OWNS 2 outside OWNS`, `OUT <path>` | The card was overstepped. Restore (`restore T-003`), then the architect re-cuts the card or widens OWNS with a reason in the ledger. |
+| A file outside OWNS changed | `OWNS 2 outside OWNS`, `OUT <path>` | The card was overstepped. Restore (`restore T-003`), then the architect re-cuts the card or widens OWNS with a reason in the ledger. Live db file: `LIVE_FILES=data/x.db` in `tools/kit.env`, exact paths; audit prints `LIVE`. |
 | A frozen file changed | `FROZEN-CHANGED <path>` | If the card legitimately needed it: the architect re-baselines with `--allow <path>` and a ledger row. Otherwise restore it. |
 | The ledger was rewritten | `LEDGER-REWRITTEN (prefix differs from last seen: append-only violated)` | Stop the queue. Restore the ledger from git, and from then on only append at the END. |
 | WORKLOG is stale | `WARN WORKLOG older than newest gate_output (missing entry?)` | Something ran without a row: the architect asks the worker for a row with the real time now, marked `deviations: RECOVERED`. |

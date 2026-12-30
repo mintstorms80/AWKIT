@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; PLANS = ROOT / ".hermes/plans"
 def rtext(p: Path) -> str:
@@ -164,6 +165,7 @@ def _cmds(d: dict):
             if m: tag = m.group(1)
     return out
 DRY_SECS = ("PRE-FLIGHT", "BACKUP", "STEPS", "RED PROOF", "GATE"); DRY_ABS = re.compile(r"[A-Za-z]:[\\/]|/c/|~/|\$HOME|\$\{HOME\}|\$USERPROFILE|\$LOCALAPPDATA|\$APPDATA")
+WHOLE_RUN = r"\bbash\s+\S*(?:gate|re_audit)\.sh|aw\.py audit|\bpython3\s+(?:-\w+\s+)*\S*selftest\.py"   # one whole gate, audit or selftest: L59 and L63
 def dry_units(d: dict) -> list:
     """(section, line, text) of every row the dry run executes: table-row and BACKUP backtick spans as _cmds reads them, each fenced shell block ONE unit with its heredoc body (S-166, P-41)."""
     out = []
@@ -200,7 +202,7 @@ def dry_run(card: Path, root: Path, skip=()) -> int:
         try: stale.append((q.stat().st_mtime, q.name)) if q.is_dir() else None
         except OSError: pass
     stale = [n for _t, n in sorted(stale, reverse=True)]; left = []   # newest first; only listed, never deleted (D-119)
-    tmp = Path(tempfile.mkdtemp(prefix="aw_dryrun_")); lines = [f"DRY-RUN {cid} ROWS sha={dry_sha(d)} n={len(us)}"]; ran = skipped = bad = 0
+    tmp = Path(tempfile.mkdtemp(prefix="aw_dryrun_")); lines = [f"DRY-RUN {cid} ROWS sha={dry_sha(d)} n={len(us)}"]; ran = skipped = bad = 0; secs = ["DRY-RUN SECONDS"]
     if stale: lines += [f"DRY-RUN STALE n={len(stale)}"] + ["    " + n for n in stale[:5]]
     try:
         if tmp.resolve().is_relative_to(root.resolve()): print("DRY-RUN ERROR temp dir inside the tree"); return 1
@@ -209,11 +211,14 @@ def dry_run(card: Path, root: Path, skip=()) -> int:
             h = f"ROW {k} {sec}:{ln} sha={hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"; why = None if "timeout --signal=KILL" in text else "no-timeout"
             if not why and DRY_ABS.search(text): why = "abs-path"
             if not why:
+                t0 = time.monotonic()
                 try: r = subprocess.run([bash, "-c", text], cwd=tmp / "tree", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
                 except subprocess.TimeoutExpired: why = "timeout600"
+                secs.append(f"{k}={time.monotonic() - t0:.1f}")   # S-297: a row cut at 600 s keeps its seconds
             if why: skipped += 1; lines.append(f"{h} SKIP {why}"); continue
             ran += 1; bad += r.returncode != 0; lines.append(f"{h} rc={r.returncode}"); lines += ["    " + x for x in r.stdout.decode("utf-8", "replace").splitlines()[:20]]
     finally: left = _rm_tree(tmp)
+    lines.append(" ".join(secs))
     rc = 3 if left or tmp.exists() else 0
     if rc: lines += [f"DRY-RUN LEFT {tmp} entries={len(left)}"] + ["    " + x for x in left[:5]]
     lines.append(f"DRY-RUN DONE ran={ran} skipped={skipped} nonzero={bad}"); out = root / ".hermes/plans/gate_output" / f"{cid}.dryrun.txt"; out.parent.mkdir(parents=True, exist_ok=True)
@@ -520,7 +525,7 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
         for m in re.finditer(r"timeout --signal=KILL (\d+) ([^`]*)", ln):
             s = int(m.group(1))
             if s > 590: add(sev, "L59", i, f"timeout --signal=KILL {s} is over 590 -> the Hermes foreground limit is 600 s; use 590 at most")
-            elif s < 300 and re.search(r"\bbash\s+\S*(?:gate|re_audit)\.sh|aw\.py audit|\bpython3\s+(?:-\w+\s+)*\S*selftest\.py", m.group(2)): add(sev, "L59", i, f"timeout --signal=KILL {s} is under 300 on a gate/audit/selftest row -> use 300 to 590")
+            elif s < 300 and re.search(WHOLE_RUN, m.group(2)): add(sev, "L59", i, f"timeout --signal=KILL {s} is under 300 on a gate/audit/selftest row -> use 300 to 590")
     for i, ln in enumerate(L, 1):   # L60 (P-35, D-111): same judge as .aw/checks.d/vacuous_pipe.py parse()+is_pipe(): a numbered row whose first backtick span pipes without pipefail reports the exit of the last command only
         m = re.match(r"\|\s*\d+\s*\|\s*", ln)
         if not m: continue
@@ -544,6 +549,14 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
                 if lang not in ("bash", "sh", "shell", "console", "```", "~~~") or not insec(a, CMD_SECS) or (dr[0] <= a < dr[1]): continue
                 n62 = len(pre62) + len("\n".join(L[a:b - 1]))
                 if n62 > mc: add("ERROR", "L62", a, f"fence at line {a} is {n62} chars as sent (`cd \"<root>\" && ` + block), over MAX_CALL={mc} -> split it into shorter blocks or `cp` a payload file")
+    if d["status"] in ("READY", "RUNNING") and ctx.get("root"):   # L63 (S-297, Q-256): a row close to its KILL in the dry run is killed in the worker's run (T-143: 524 s of 590)
+        f63 = Path(ctx["root"]) / ".hermes/plans/gate_output" / f"{d['id'] or path.stem}.dryrun.txt"
+        ev = rtext(f63).split("\n") if f63.is_file() else [""]
+        if f"ROWS sha={dry_sha(d)}" in ev[0]:
+            took = dict(re.findall(r" (\d+)=(\d+\.\d)", next((x for x in ev if x.startswith("DRY-RUN SECONDS ")), "")))
+            for k, (_s, i, t) in enumerate(dry_units(d), 1):
+                s = took.get(str(k), "0"); kill = sum(map(int, re.findall(r"timeout --signal=KILL (\d+)", t)))
+                if kill and 4 * float(s) > 3 * kill: add("WARN" if re.search(WHOLE_RUN, t) else "ERROR", "L63", i, f"row took {s} s in the dry run under KILL {kill}, over 3/4 -> split the row, or repeat the dry run when no other suite runs")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

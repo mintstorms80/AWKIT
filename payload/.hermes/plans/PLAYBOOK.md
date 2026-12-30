@@ -71,7 +71,7 @@ EXECUTE
       |- PASS -> bash tools/gate.sh <ID> -> OWNS='..' bash tools/re_audit.sh <ID> (LAST) -> WORKLOG -> PASS line
             | handoff: `PASS <ID> gate=OK count=<N> evidence=gate_output/<ID>.txt`
 VERIFY  architect re-runs gate + integrity + reads the raw tail
-      |- numbers match -> ratchet --raise <measured> once per QUEUE -> ARCH-ACCEPT row -> next queue
+      |- numbers match -> ratchet --raise <measured> once per ACCEPT -> ARCH-ACCEPT row -> next queue
       |- PASS but the card's own numbers were wrong (scope, RED, count) -> do NOT accept: REWORK card under a new id,
       |  `F-NNN` to the worker, ledger row; the floor does NOT move
       |- tree dirty outside the card's OWNS -> aw.py restore <ID>, AUD-NN, STOP the queue
@@ -119,7 +119,7 @@ Architect: read FAIL -> classify: (a) card bug -> fix the card, `F-NNN` to self;
 Escalate to the AUTHOR when: domain content, an irreversible action, conflicting answers, or a gate that can only pass by lowering the floor.
 
 ## 10. Cadence
-Per card: gate + re-audit. Per queue: ratchet raise once, one ledger row. Every 3 accepted cards or after any FAIL: an audit block.
+Per card: gate + re-audit. Per accept: one ratchet raise, one ledger row. Every 3 accepted cards or after any FAIL: an audit block.
 Before a release: full audit + the author's sign-off on domain content. Weekly: METRICS row, proposals reviewed.
 
 ## 11. Anti-patterns (each one broke something)

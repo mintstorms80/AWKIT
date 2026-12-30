@@ -298,7 +298,7 @@ def _integrity(fl, kv) -> tuple[int, str]:
     return 0, msg
 # ---------------------------------------------------------------- secrets / owns / tripwire / ledger
 SECRET_RULES = [
-    ("openai-style-key", re.compile(r"sk-[A-Za-z0-9_-]{20,}")),
+    ("openai-style-key", re.compile(r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=[\[;0-9]m)|(?<=%[0-9A-Fa-f]{2})|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4}))sk-[A-Za-z0-9_-]{20,}")),
     ("bearer-token", re.compile(r"[Bb]earer\s+[A-Za-z0-9._~+/-]{20,}")),
     ("aws-key-id", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("github-token", re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
@@ -314,28 +314,33 @@ SECRET_RULES = [
 ]; SECRET_NAMES = ("auth.json", ".env", "*.pem", "*.key", "id_rsa", "credentials.json")
 # E4: files the TOOLS write by themselves during a card. Everything else under .aw/ is a card change (E6).
 GENERATED = (".aw/task-start", ".aw/ledger.json")
-def secrets_scan() -> tuple[int, list[str]]:
+def live_files(c: dict[str, str]) -> tuple[list[str], list[str]]:  # S-280: kit.env LIVE_FILES = files that move by themselves -> (exact project files, entries refused by name)
+    names = [v.strip() for v in c.get("LIVE_FILES", "").split(",") if v.strip()]; bad = [x for x in names if re.search(r"[*?\[\\]|^[A-Za-z]:", x) or {"", ".", ".."} & set(x.split("/")) or x.split("/")[0].casefold() in (".aw", ".hermes", "tools", "tests") or (ROOT / x).is_dir()]; return [x for x in names if x not in bad], bad
+def secrets_scan(start: dict | None = None, end: dict | None = None) -> tuple[int, list[str], list[str]]:  # S-280: start/end = a card's file snapshots; a hit in an unmoved file is OLD
+    def same(rel: str) -> bool:  # now (and at the window end) equals the START snapshot, never the current one
+        w = (start or {}).get(rel); q = ROOT / rel; st = q.lstat() if q.exists() else None; return bool(start) and (end is None or end.get(rel) == w) and w == ([st.st_size, st.st_mtime_ns] if st else None)
     ap = AW / "secrets_allow.txt"; allow = [ln.strip() for ln in rtext(ap).splitlines()
              if ln.strip() and not ln.lstrip().startswith("#")] if ap.is_file() else []
     by_line = {a for a in allow if re.search(r":\d+$", a)}; by_path = [a for a in allow if a not in by_line]
-    gi = [ln.strip() for ln in rtext(ROOT / ".gitignore").splitlines()] if (ROOT / ".gitignore").is_file() else []; bad: list[str] = []
+    gi = [ln.strip() for ln in rtext(ROOT / ".gitignore").splitlines()] if (ROOT / ".gitignore").is_file() else []; bad: list[str] = []; old: list[str] = []
     for p, rel in files():
         if matches(rel, by_path) or rel.startswith(".aw/"): continue
         if p.name != ".env.example" and any(fnmatch.fnmatch(p.name, n) for n in SECRET_NAMES):
             ignored = any(fnmatch.fnmatch(p.name, g.strip("/")) or g.strip("/") == rel for g in gi if g and not g.startswith("#"))
             if ignored: print(f"   WARN FILE {rel} (secret-type name, git-ignored; contents never read)")
-            else: bad.append(f"FILE {rel} (secret-type name, NOT in .gitignore)")
+            else: (old if same(rel) and same(".gitignore") else bad).append(f"FILE {rel} (secret-type name, NOT in .gitignore)")
             continue
         try:
             if p.is_symlink() or p.lstat().st_size > MAX_SCAN: continue
             txt = rtext(p)
         except (OSError, UnicodeDecodeError): continue
-        # split on \n only: str.splitlines() also splits on \f, which shifts the reported line number
+        hits: list[str] = []  # split on \n only: str.splitlines() also splits on \f, which shifts the reported line number
         for i, ln in enumerate(txt.split("\n"), 1):
             if f"{rel}:{i}" in by_line: continue  # E2: an exact path:LINE exemption, that line only
             for name, rx in SECRET_RULES:
-                if rx.search(ln): bad.append(f"{rel}:{i} rule={name}")
-    return len(bad), bad
+                if rx.search(ln): hits.append(f"{rel}:{i} rule={name}")
+        (old if hits and same(rel) else bad).extend(hits)
+    return len(bad), bad, old
 def start_rec() -> dict:
     p = AW / "task-start"
     if not p.is_file(): return {}
@@ -375,14 +380,14 @@ def changed_since_start(rec: dict, cur: dict | None = None):
 def owns_check(owns: list[str], c: dict[str, str], rec: dict | None = None, cur: dict | None = None) -> tuple[str, list[str]]:
     rec = start_rec() if rec is None else rec
     if not rec: return "UNMEASURED (no .aw/task-start: run `aw.py start T-NNN` first)", []
-    allowed = owns + [x for x in c.get("ALWAYS_OWNED", "").split(",") if x]; got = changed_since_start(rec, cur)
+    allowed = owns + [x for x in c.get("ALWAYS_OWNED", "").split(",") if x]; got = changed_since_start(rec, cur); live = live_files(c)[0]
     if got is None:  # legacy v1 marker: mtime only, deletions invisible
         t0 = rec.get("t0") or 0; ch = [rel for p, rel in files() if rel != ".aw/task-start" and p.stat().st_mtime > t0 + 0.01]
-        out = [f for f in ch if not matches(f, allowed) and not f.startswith(".aw/")]
+        out = [f for f in ch if not matches(f, allowed) and not f.startswith(".aw/") and f not in live]
         return (f"{len(out)} outside OWNS" if out else f"ok ({len(ch)} changed, all in OWNS)"), out
     changed, deleted = got
     # Only the state files the tool itself may move are exempt; a worker file under .aw/ (e.g. checks.d) stays visible.
-    outside = [x for x in changed + deleted if not matches(x, GENERATED) and not matches(x, allowed)
+    outside = [x for x in changed + deleted if not matches(x, GENERATED) and not matches(x, allowed) and (x in deleted or x not in live)  # S-280: a deleted live file counts
                and not any(x == f".aw/{n}" for n in STATE + ("baseline.log", "ledger.json"))]
     out = [x if x not in deleted else f"{x} (deleted)" for x in sorted(outside)]
     return (f"{len(out)} outside OWNS" if out else f"ok ({len(changed)} changed, {len(deleted)} deleted, all in OWNS)"), out
@@ -450,11 +455,15 @@ def cmd_audit(pos, fl, kv) -> int:
     if "UNMEASURED" in iline:   # no baseline = nothing to compare against: a PASS here would be a silent skip
         print("INTEGRITY-FAIL no baseline -> a card audit needs one: python3 -I -B tools/aw.py integrity --write-baseline --i-am-architect")
         bad += 1
-    sn, sl = secrets_scan(); print(f"SECRETS {'OK' if not sn else 'FAIL ' + str(sn)} (names/lines only, never contents)")
-    for x in sl[:10]: print("   ", x)
-    bad += 1 if sn else 0; lgk = ".hermes/plans/AUDIT_LEDGER.md"; cs = card_rec(task) if chk and task else {}; ce = card_rec(task, True) if cs else {}
+    lgk = ".hermes/plans/AUDIT_LEDGER.md"; cs = card_rec(task) if chk and task else {}; ce = card_rec(task, True) if cs else {}; rec = cs or start_rec()
     win = bool(cs.get("t0")) and ce.get("start_t0") == cs.get("t0") and isinstance(ce.get("files"), dict)  # S-35: --check judges start -> end
-    rec = cs or start_rec(); ostat, out = owns_check(owns_env, c, rec, ce["files"] if win else None)
+    mine = rec.get("files") if task and rec.get("task") == task and rec.get("version") == 2 else None  # S-280: only a card's own start record can call a hit OLD
+    sn, sl, so = secrets_scan(mine, ce["files"] if win else None); print(f"SECRETS {'OK' if not sn else 'FAIL ' + str(sn)} (names/lines only, never contents)")
+    for x in sl[:10]: print("   ", x)
+    if so: print(f"SECRETS OLD {len(so)} (file unchanged since the start of {task}: printed, no FAIL)", *so[:10], sep="\n    OLD ")
+    live, blive = live_files(c); bad += (1 if sn else 0) + (1 if blive else 0)
+    for x in live + blive: print(f"LIVE {x}" if x in live else f"LIVE-FILES-BAD {x!r} -> exact relative file paths only: no wildcard, folder, '..', .aw/ .hermes/ tools/ tests/")
+    ostat, out = owns_check(owns_env, c, rec, ce["files"] if win else None)
     if task and lgk in out:   # S-36 + S-40: the exemption trusts exactly the tool-recorded block bytes, never an imitated shape
         s0 = to_int(((rec or {}).get("files") or {}).get(lgk, [-1])[0]); raw = (PLANS / "AUDIT_LEDGER.md").read_bytes(); s1 = to_int(ce["files"].get(lgk, [-1])[0]) if win else len(raw)
         tl = raw[s0:s1].decode("utf-8", "replace").lstrip("\r\n") if 0 <= s0 <= s1 <= len(raw) else ""
@@ -517,6 +526,10 @@ def cmd_audit(pos, fl, kv) -> int:
         r = ledger_append(blk); print("LEDGER", r); bad += 0 if r == "ok" else 1
     print("AUDIT " + ("PASS" if not bad else f"FAIL ({bad})")); return 1 if bad else 0
 # ---------------------------------------------------------------- worker + architect helpers
+def restart_report(rec: dict, tid: str) -> None:  # S-280: a RESTART keeps the first snapshot, so name what already moved
+    lg = PLANS / "AUDIT_LEDGER.md"; k = ".hermes/plans/AUDIT_LEDGER.md"; out = owns_check(card_owns(tid), read_env(), rec)[1] if isinstance(rec.get("files"), dict) else []
+    if k in out and own_blocks(lg.read_bytes(), to_int(rec["files"].get(k, [-1])[0]), lg.stat().st_size, tid, jload(AW / "ledger.json", {})): out.remove(k)
+    if moved := tripwire(rec) + out: print(f"  MOVED since the first start: {len(moved)} -> the audit will FAIL on these; `start {tid} --fresh` only on the architect's order", *moved[:10], sep="\n    MOVED ")
 def cmd_start(pos, fl, kv) -> int:
     if not pos: die("usage: aw.py start T-NNN [--fresh] -> run it as the FIRST step of a card", 2)
     tid = chk_id(pos[0]); prior = card_rec(tid); fresh = "--fresh" in fl
@@ -529,6 +542,7 @@ def cmd_start(pos, fl, kv) -> int:
         TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.json", rec); jsave(TSD / f"{tid}.end.json", {})
         headline = f"START {tid}"
     jsave(AW / "task-start", rec); print(headline); print(f"  fingerprint: {len(S)} files, {len(rec.get('state') or {})} state file(s) -> last row: OWNS='{','.join(card_owns(tid))}' bash tools/re_audit.sh {tid} re-checks them")
+    if prior and not fresh: restart_report(rec, tid)
     return 0
 def cmd_backup(pos, fl, kv) -> int:
     if len(pos) < 2: die("usage: aw.py backup T-NNN path [path..] -> list every file the card will change", 2)

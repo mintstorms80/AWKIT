@@ -2,7 +2,7 @@
 # QUEUE <date> - {{PROJECT_NAME}} - cards <first id>..<last id>
 Baseline (MEASURED by the Architect <date>, HEAD <sha>): <n> passed | INTEGRITY <line> | RATCHET min_tests=<n> | lint <n> | git <clean / n dirty> | DOCTOR <line>
 Chain: base=<int> | <ID>:+<int> <ID>:+<int> | final=<int>
-Arithmetic: base = live ratchet floor (or the measured count if higher). +k = tests the card adds (0 for lint and census). final = base + sum(k). A card's first `ran=` (the count BEFORE its own tests) = base + the k of all rows above it. The Architect runs `ratchet --raise <final> --i-am-architect` once, after ALL cards PASS. After a FAIL, later `ran=` = chain value - that card's k: log the real number; raise to the MEASURED count.
+Arithmetic: base = live ratchet floor (or the measured count if higher). +k = tests the card adds (0 for lint and census). final = base + sum(k). A card's first `ran=` (the count BEFORE its own tests) = base + the k of all rows above it. The Architect runs `ratchet --raise <final> --i-am-architect` once per accept: after the whole queue, or after a step without one; never between the cards of a queue; here: after ALL cards PASS. After a FAIL, later `ran=` = chain value - that card's k: log the real number; raise to the MEASURED count.
 Order: only READY (dry-run proven) cards; +0 cards first, +k cards in chain order, CENSUS last. Lane SPEC never runs here (another executor).
 
 | # | ID | Lane | Adds | Depends | On FAIL | Title |

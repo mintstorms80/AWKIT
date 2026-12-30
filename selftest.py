@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""selftest.py [workdir] | selftest.py --lint-only - proves the kit end to end: installs it into throw-away projects
+"""selftest.py [--jobs N] [workdir] | selftest.py --lint-only - proves the kit end to end: installs it into throw-away projects
 and exercises every guard (green path AND red path), then runs the doc-rot guard (kit-lint) on the kit tree.
 Needs only python3. Prints one line per check; exit 0 only if every check passes (SKIP is not a failure).
 The scratch dir it made itself (awkit_selftest_*) is removed on PASS and kept on FAIL; a workdir you pass is never removed.
   --lint-only   run only the kit-lint section (fast, no install)
+  --jobs N      at most N parts at once, each in its own process with its own work and temp folder (1 = one at a time).
+                The output of a part is printed in one piece, in the order of PARTS; `PART-FAIL <part>` = it gave no result.
 Env: AW_BASH=<path to bash> forces the shell used by the wrapper checks (a bare `bash` from Python on Windows is WSL)."""
 import importlib.util
 import io
@@ -11,11 +13,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.dont_write_bytecode = True   # kit-lint imports aw.py: a .pyc left in payload/ would be installed into every project
@@ -3911,6 +3915,100 @@ print(json.dumps([x for x in rows if x[1] == "L99"]))
     check("a29 recorded window (S-119): after the closing `audit T-050` the re-run prints no UNMEASURABLE line, `OWNS ok`, rc 0, `AUDIT PASS` (mutant: the line printed after the OWNS lines or for every --check)",
           rcS == 0 and "UNMEASURABLE" not in outS and "OWNS ok" in outS and outS.strip().splitlines()[-1:] == ["AUDIT PASS"], outS)
 
+    # ---- S-280: the audit blames only the card
+    key, key2 = "sk-" + "A1b2C3d4" * 3, "sk-" + "Z9y8X7w6" * 3   # built here: this file holds no matching literal
+    def last(out):
+        return out.strip().splitlines()[-1:]
+    def card(name, pre=(), env=""):
+        P = new_project(work, name)
+        if env:
+            add(P / "tools/kit.env", f"\n{env}\n".encode("utf-8"))
+        for rel, data in pre:
+            put(P, rel, data)
+        aw(P, "gate", "baseline"); aw(P, "ratchet", "--raise", "3", "--i-am-architect")
+        put(P, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE); aw(P, "integrity", "--write-baseline", "--i-am-architect")
+        aw(P, "start", "T-050"); put(P, "src/a.py", "x = 1\n"); return P
+
+    P = card("s280live1", [("data.db", "1\n")], "LIVE_FILES=data.db"); put(P, "data.db", "1\n2\n")
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-l1 LIVE_FILES: a named live file that moved is not counted: `LIVE data.db`, no OUT line, rc 0, `AUDIT PASS`",
+          rc == 0 and "LIVE data.db" in out.splitlines() and "    OUT " not in out and last(out) == ["AUDIT PASS"], out)
+    put(P, "other.db", "3\n"); rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-l2 LIVE_FILES: any other file that moved still counts: `OUT other.db` and no `OUT data.db`, rc 1",
+          rc == 1 and "    OUT other.db" in out and "    OUT data.db" not in out and "LIVE data.db" in out, out)
+    wrong = ["*.db", "data.d?", "[d]ata.db", "src", "src/", "../x", "./data.db", "/abs/x", "C:/x", "a\\b", ".aw/ratchet.json", ".hermes/plans/WORKLOG.md", "tools/aw.py", "Tests/test_a.py"]
+    P = card("s280live3", [("data.db", "1\n")], "LIVE_FILES=" + ",".join(wrong)); put(P, "data.db", "1\n2\n")
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-l3 LIVE_FILES: a wildcard, folder, absolute path, `.`/`..`, backslash or .aw/ .hermes/ tools/ tests/ entry fails the audit and is named; nothing is exempted (`OUT data.db`)",
+          rc == 1 and all(f"LIVE-FILES-BAD {w!r} " in out for w in wrong) and "    OUT data.db" in out and last(out)[0].startswith("AUDIT FAIL"), out)
+    P = card("s280live4", [("data.db", "1\n")], "LIVE_FILES=*.db")
+    rc, out = aw(P, "audit")
+    check("s280-l4 LIVE_FILES: an audit without a card id fails on a wildcard entry too", rc == 1 and "LIVE-FILES-BAD '*.db'" in out, out)
+    P = card("s280live5", [("data.db", "1\n")], "LIVE_FILES=data.db"); (P / "data.db").unlink()
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-l5 LIVE_FILES: a deleted live file still counts: `OUT data.db (deleted)`, rc 1", rc == 1 and "    OUT data.db (deleted)" in out, out)
+
+    P = card("s280restart1"); aw(P, "audit", "T-050", env=O); rc, out = aw(P, "start", "T-050")
+    check("s280-r1 RESTART after a card that wrote only inside OWNS (its own RE-AUDIT block included) prints no MOVED line",
+          rc == 0 and "RESTART T-050" in out and "MOVED" not in out, out)
+    for i in range(12):
+        put(P, f"src/new{i:02}.py", "y = 1\n")
+    put(P, ".aw/ratchet.json", '{"min_tests": 99}\n'); rc, out = aw(P, "start", "T-050")
+    moved = [x for x in out.splitlines() if x.startswith("    MOVED ")]
+    check("s280-r2 RESTART with moved state and files: says the audit will FAIL on them and that `--fresh` is the architect's order, names the state file first, prints at most 10, rc 0",
+          rc == 0 and "13 -> the audit will FAIL on these" in out and "--fresh` only on the architect's order" in out
+          and len(moved) == 10 and moved[0] == "    MOVED ARCHITECT-STATE-CHANGED ratchet.json" and moved[1] == "    MOVED src/new00.py", out)
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-r3 the RESTART report changes no verdict: the audit still fails on the first snapshot (S-41)",
+          rc == 1 and "    OUT src/new00.py" in out and "ARCHITECT-STATE-CHANGED ratchet.json" in out, out)
+
+    old_key = [("src/old.py", f'K = "{key}"\n'), ("auth.json", "{}\n")]
+    P = card("s280sec1", old_key)
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-s1 secrets: hits in files unchanged since the start print apart as OLD with their count (content and name hits), never the text, rc 0",
+          rc == 0 and "SECRETS OK" in out and "SECRETS OLD 2 " in out and "    OLD src/old.py:1 rule=openai-style-key" in out
+          and "    OLD FILE auth.json" in out and key not in out and last(out) == ["AUDIT PASS"], out)
+    rc, out = aw(P, "audit", "T-050", "--check", env=O)
+    check("s280-s2 secrets: --check over the closed window keeps an untouched file OLD", rc == 0 and "SECRETS OLD 2 " in out, out)
+    rc, out = aw(P, "audit")
+    check("s280-s3 secrets: without a card id every hit fails as before", rc == 1 and "SECRETS FAIL 2 " in out and "SECRETS OLD" not in out, out)
+    aw(P, "start", "T-051"); rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-s4 secrets: with .aw/task-start of another card every hit fails", rc == 1 and "SECRETS FAIL 2 " in out and "SECRETS OLD" not in out, out)
+    P = card("s280sec5", old_key); put(P, "src/a.py", f'K = "{key2}"\n')
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-s5 secrets: a hit in a file written during the card fails, the old ones stay OLD",
+          rc == 1 and "SECRETS FAIL 1 " in out and "    src/a.py:1 rule=openai-style-key" in out and "SECRETS OLD 2 " in out and key2 not in out, out)
+    P = card("s280sec6", old_key); st = (P / "src/old.py").stat(); put(P, "src/old.py", f'K = "{key2}"\n')
+    os.utime(P / "src/old.py", ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    rc, out = aw(P, "audit", "T-050", env={"OWNS": "src/a.py"})
+    check("s280-s6 secrets: an old file changed during the card (same size, new mtime) is never OLD: it fails",
+          rc == 1 and "    src/old.py:1 rule=openai-style-key" in out and "    OLD src/old.py" not in out, out)
+    rc, out = aw(P, "audit", "T-050", "--check", env=O)
+    check("s280-s7 secrets: --check after the window closed judges against the start snapshot, not the end one: the edit of the card still fails",
+          rc == 1 and "    src/old.py:1 rule=openai-style-key" in out and "    OLD src/old.py" not in out, out)
+    P = card("s280sec8", old_key); aw(P, "audit", "T-050", env=O); add(P / "src/old.py", b"# later\n")
+    rc, out = aw(P, "audit", "T-050", "--check", env=O)
+    check("s280-s8 secrets: a hit file changed after the window is not OLD either (--check fails)",
+          rc == 1 and "    src/old.py:1 rule=openai-style-key" in out and "SECRETS FAIL 1 " in out, out)
+    P = card("s280sec9", [(".gitignore", "backups/\nkit_stage/\n.env\n"), (".env", "X=1\n")]); put(P, ".gitignore", "backups/\nkit_stage/\n")
+    rc, out = aw(P, "audit", "T-050", env=O)
+    check("s280-s9 secrets: an old .env that the card un-ignored in .gitignore is not OLD: it fails",
+          rc == 1 and "    FILE .env " in out and "SECRETS OLD" not in out, out)
+
+    # ---- S-296: `sk-` needs a real beginning (AUD-224); the rule is judged through `audit`, never through a copy of the pattern
+    P = card("s296sk")
+    def sk(name, want, *rows):   # want: every row is reported with its own line number; else none is
+        put(P, "src/k.py", "".join(r + "\n" for r in rows)); _, out = aw(P, "audit")
+        got = [x for x in out.splitlines() if x.startswith("    src/k.py:")]
+        check(name, got == [f"    src/k.py:{i} rule=openai-style-key" for i in range(1, len(rows) + 1 if want else 1)] and (want or "SECRETS OK" in out) and key not in out, out)
+    sk("s296-k1 secrets: a long name after `task-` or `risk-` is not a key: SECRETS OK", False, f'name = "ta{key}"', f"ri{key}")
+    sk("s296-k2 secrets: a key at the start of a line, in quotes, after `=` and after `_` is reported", True, key, f'K = "{key}"', f"K={key}", f"X_{key}")
+    sk("s296-k3 secrets: a key after an escaped line end or tab (backslash + n, r, t) is reported", True, f"a\\n{key}", f"a\\r{key}", f"a\\t{key}")
+    sk("s296-k4 secrets: a key after a colour code of a log, raw or written out, is reported", True, f"\x1b[31m{key}", f"\\x1b[m{key}", f"\\033[1;31m{key}")
+    sk("s296-k5 secrets: a key after a percent code (`%3D`) is reported", True, f"q=%3D{key}", f"q=%3d{key}")
+    sk("s296-k6 secrets: a key after `\\x20` is reported", True, f"a\\x20{key}")
+    sk("s296-k7 secrets: a key after `\\u0020` is reported", True, f"a\\u0020{key}")
+
 
 def section_engine(work):
     """S-14 (2.9.5): the card grammar lives in payload/tools/cardlint.py; aw.py keeps card-lint as a thin wrapper; upgrades carry the new file."""
@@ -3940,16 +4038,7 @@ def section_engine(work):
           all(b"MSYS" not in t and t.count(b"\r") == t.count(b"\r\n") and t.count(b"\r\n") in (0, t.count(b"\n")) for t in lt), [t[:120] for t in lt])
 
 
-def main() -> int:
-    t0 = time.time()
-    given = len(sys.argv) > 1 and not sys.argv[1].startswith("-")
-    work = Path(sys.argv[1]).resolve() if given else Path(tempfile.mkdtemp(prefix="awkit_selftest_")).resolve()  # resolve: an 8.3 TEMP (RUNNER~1) breaks a194/l15c
-    scratch = None if given else work   # only a dir this run made is this run's to remove
-    work.mkdir(parents=True, exist_ok=True)
-    print(f"awkit selftest | kit={KIT} | python={sys.version.split()[0]} | bash={BASH or 'NONE'} | work={work}")
-    if "--lint-only" in sys.argv:
-        section_lint(work)
-        return finish(t0, scratch)
+def isolate_home(work: Path):
     # S-244: doctor and install_roles.py look for installed roles under the home folder; no child process may see the runner's own
     gitcfg = Path(os.environ.get("GIT_CONFIG_GLOBAL") or Path.home() / ".gitconfig")
     if gitcfg.is_file():
@@ -3957,6 +4046,10 @@ def main() -> int:
     home = work / "empty home"
     home.mkdir(exist_ok=True)
     os.environ.update(HOME=str(home), USERPROFILE=str(home))
+
+
+def section_main(work: Path):
+    """The cases that have no section of their own; they share the project P."""
     P = new_project(work, "proj")
     assert P.name == "proj"  # v2: every later section reuses P, so it must not be rebound
     check("init installs", (P / "tools/aw.py").is_file() and (P / ".aw/KIT_VERSION").is_file())
@@ -5024,6 +5117,34 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     tpl61 = (KIT / "payload/.hermes/plans/TASK_CARD.template.md").read_text(encoding="utf-8")
     check("card-lint L61 (S-167): TASK_CARD.template.md names `aw.py dry-run` and `ROWS sha=`", "aw.py dry-run" in tpl61 and "ROWS sha=" in tpl61)
     (lcards / "T-056.md").unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-056.dryrun.txt").unlink(missing_ok=True)
+    # S-297 (Q-256): `dry-run` writes the seconds of each row; card-lint L63 refuses a row without reserve under its KILL
+    def c63(*rows, status="READY"):
+        head = f"# T-057 - seconds probe\n\nStatus: {status} | Lane: ROTE | Depends: - | Module: - | Author decisions needed: none\n\n## STEPS\n| # | Action | Expected |\n|---|---|---|\n"
+        return head + "".join(f"| {i} | `{r}` | `ok` |\n" for i, r in enumerate(rows, 1))
+    p63 = lcards / "T-057.md"; e63 = LP / ".hermes/plans/gate_output/T-057.dryrun.txt"
+    p63.write_text(c63("timeout --signal=KILL 30 bash -c 'sleep 1'", "echo b", "timeout --signal=KILL 30 echo c"), encoding="utf-8", newline="")
+    rcS, oS = aw(LP, "dry-run", "T-057"); f63 = e63.read_text(encoding="utf-8").split("\n")
+    mS = _re.fullmatch(r"DRY-RUN SECONDS 1=(\d+\.\d) 3=\d+\.\d", f63[-3])
+    check("s297-k1 aw.py dry-run: one `DRY-RUN SECONDS k=s` line before the DONE line, the measured seconds of each row that ran, none for a skipped one, nothing of it on stdout",
+          rcS == 0 and mS is not None and float(mS.group(1)) >= 1.0 and f63[-2].startswith("DRY-RUN DONE ran=2 skipped=1 ") and "DRY-RUN SECONDS" not in oS, (rcS, oS, f63))
+    def l63(row, secs, status="READY", sha=None):
+        p63.write_text(c63(row, status=status), encoding="utf-8", newline="")
+        sha = sha or __import__("hashlib").sha256(row.encode("utf-8")).hexdigest()[:12]
+        e63.write_text(f"DRY-RUN T-057 ROWS sha={sha} n=1\n" + (f"DRY-RUN SECONDS 1={secs}\n" if secs else "") + "DRY-RUN DONE ran=1 skipped=0 nonzero=0\n", encoding="utf-8", newline="")
+        return [x for x in aw(LP, "card-lint", "T-057")[1].splitlines() if x.startswith(("LINT ERROR L63", "LINT WARN L63"))]
+    R63 = "timeout --signal=KILL 590 python3 x.py"; hit = l63(R63, "524.0")
+    one63 = len(hit) == 1 and hit[0].startswith("LINT ERROR L63") and "row took 524.0 s in the dry run under KILL 590, over 3/4" in hit[0]
+    check("s297-k2 card-lint L63: 524.0 s of KILL 590 -> one ERROR L63 naming the seconds and the KILL", one63, hit)
+    o3 = l63(R63, "403.5"); check("s297-k3 card-lint L63: 403.5 s of KILL 590 -> no L63", one63 and o3 == [], (hit, o3))
+    o4 = l63(R63, "442.5"); check("s297-k4 card-lint L63: 442.5 s of KILL 590 (exactly 3/4) -> no L63", one63 and o4 == [], (hit, o4))
+    o5 = l63("timeout --signal=KILL 590 bash tools/gate.sh T-057", "524.0")
+    check("s297-k5 card-lint L63: 524.0 s on a gate.sh row (one whole suite cannot be split) -> WARN L63, no ERROR", len(o5) == 1 and o5[0].startswith("LINT WARN L63"), o5)
+    o6 = l63(R63, "524.0", sha="0" * 12); check("s297-k6 card-lint L63: a dry-run file with another ROWS sha -> no L63", one63 and o6 == [], (hit, o6))
+    o7 = l63(R63, ""); check("s297-k7 card-lint L63: a dry-run file without a SECONDS line -> no L63", one63 and o7 == [], (hit, o7))
+    o8 = l63(R63, "524.0", status="TODO"); check("s297-k8 card-lint L63: Status TODO -> no L63", one63 and o8 == [], (hit, o8))
+    two63 = "timeout --signal=KILL 30 true; timeout --signal=KILL 590 python3 x.py"; o9 = l63(two63, "460.0"); o10 = l63(two63, "470.0")
+    check("s297-k9 card-lint L63: the limit of a row with two KILLs is their sum (620): 460.0 s -> no L63, 470.0 s -> one ERROR", o9 == [] and len(o10) == 1, (o9, o10))
+    p63.unlink(missing_ok=True); e63.unlink(missing_ok=True)
     # S-166 (P-41 part 1, D-117): aw.py dry-run runs the card's own rows in a scratch copy of the root and writes gate_output/<ID>.dryrun.txt
     DRC = "# T-051 - dry probe\n\n## PRE-FLIGHT\n| # | Command | Expected |\n|---|---|---|\n| 1 | `timeout --signal=KILL 30 bash -c 'echo x > made.txt'` | `ok` |\n| 2 | `echo y > made2.txt` | `ok` |\n| 3 | `timeout --signal=KILL 30 ls $HOME/x` | `ok` |\n\n## STEPS\n```bash\ntimeout --signal=KILL 30 cat <<'EOF'\nbody-hd\nEOF\n```\n\n## ROLLBACK\n`timeout --signal=KILL 30 bash -c 'echo r > rb.txt'`\n"
     def dry(c):
@@ -5305,31 +5426,8 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
               and w3 and w3.startswith("-p other-worker chat --reasoning high --in ")
               and w4[0] is None and "all 1 cards already have a WORKLOG entry" in w4[2] and not list(ltmp.glob("aw_worker_*")), (w1, w2, w3, w4, sorted(p_.name for p_ in ltmp.iterdir())))
 
-    section_gaps(work)
-    section_gaps2(work)
-    section_gaps3(work)
-    section_gaps_mod1(work)
-    section_gaps_mod2(work)
-    section_gaps4(work)
-    section_gaps5(work)
-    section_gaps_mod3(work)
-    section_shape(work)
-    section_upgrade(work)
-    section_learn(work)
-    section_release(work)
-    section_flow(work)
-    section_forecast(work)
-    section_lint_git(work)
-    section_ids(work)
-    section_audit_rerun(work)
-    section_engine(work)
-    section_lint(work)
-    section_roles(work)
-    section_install(work)
-    section_dsh(work)
-    section_stuck(work)
-    section_portable(work)
 
+def section_progress(work: Path):
     # flow.py progress (2.9.14): percent from flow.py, history under HOME, the project stays untouched
     with tempfile.TemporaryDirectory() as td:
         pg, home = Path(td) / "p", Path(td) / "home"
@@ -5352,11 +5450,6 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
         check("pg3 flow.py progress: writes its history under HOME and nothing in the project",
               (home / ".dsh/aw-kit/progress_history.json").is_file() and sorted(str(p) for p in pg.rglob("*")) == before)
 
-    # ---- every pristine check must still exist (allowing a documented rename)
-    missing = [n for n in PRISTINE_NAMES if n not in checks and n not in skips]
-    check("all 34 pristine checks still exist", not missing, missing)
-    return finish(t0, scratch)
-
 
 def rm_scratch(path) -> None:
     """Best effort, never changes the verdict. Clears the read-only bit first: a copy of a folder that holds desktop.ini keeps it on Windows."""
@@ -5377,6 +5470,139 @@ def finish(t0: float, scratch=None) -> int:
     if scratch is not None and not fails:   # a PASS leaves nothing in %TEMP% (about 2.7 MB a run); a FAIL keeps the dir to read
         rm_scratch(scratch)
     return 1 if fails else 0
+
+
+# ---- S-283: every part runs in its own process, with its own work folder and temp folder
+PARTS = ("main", "gaps", "gaps2", "gaps3", "gaps_mod1", "gaps_mod2", "gaps4", "gaps5", "gaps_mod3", "shape", "upgrade", "learn",
+         "release", "flow", "forecast", "lint_git", "ids", "audit_rerun", "engine", "lint", "roles", "install", "dsh", "stuck",
+         "portable", "progress")   # section_<name>; printed in this order
+SLOW_FIRST = ("main", "audit_rerun", "upgrade", "release", "forecast", "gaps", "gaps2")   # started first: no long part runs alone at the end
+DEFAULT_JOBS = 4   # measured 2026-12-26, 20 processors: 1 -> 326 s, 4 -> 128 s, 6 -> 131 s, 8 -> 138 s
+PART_TIMEOUT = 600   # seconds for one part
+
+
+def kill_tree(p):
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    p.kill()
+
+
+def run_part(name: str, number: int, work: Path, live: set):
+    """One part in a child process. -> (its stdout, its stderr, its result or None, why there is no result)."""
+    pw, tmp = work / f"{number:02d}", work / f"t{number:02d}"
+    res, out, err = (work / f"{number:02d}.{x}" for x in ("json", "out", "err"))
+    pw.mkdir(exist_ok=True)
+    tmp.mkdir(exist_ok=True)      # tempfile falls back to the shared folder when TEMP does not exist
+    res.unlink(missing_ok=True)   # a workdir used before: an old result must not stand for this run
+    flags = ["-B"] + (["-I"] if sys.flags.isolated else []) + (["-X", "utf8"] if sys.flags.utf8_mode else [])
+    env = dict(os.environ, TEMP=str(tmp), TMP=str(tmp), TMPDIR=str(tmp))
+    why, data = "", None
+    with out.open("wb") as o, err.open("wb") as e:   # files, not pipes: a left-over grandchild cannot hang the timeout
+        p = subprocess.Popen([sys.executable, *flags, str(Path(__file__).resolve()), "--part", name, str(pw), str(res)],
+                             stdout=o, stderr=e, env=env, start_new_session=os.name != "nt")
+        live.add(p)
+        try:
+            rc = p.wait(PART_TIMEOUT)
+            if rc != 0:
+                why = f"exit code {rc}, no summary of its own"
+        except subprocess.TimeoutExpired:
+            kill_tree(p)
+            p.wait()
+            why = f"timeout after {PART_TIMEOUT} s"
+        finally:
+            live.discard(p)
+    if not why:
+        try:
+            data = json.loads(res.read_text(encoding="utf-8"))
+            if data["part"] != name or not all(isinstance(data[k], list) for k in ("checks", "fails", "skips")):
+                raise ValueError("not the result of this part")
+            if not data["checks"] and not data["skips"]:
+                why = "ran no case"
+        except (OSError, ValueError, KeyError, TypeError) as x:
+            why = f"ended without its own summary ({type(x).__name__})"
+    return out.read_text(encoding="utf-8", errors="replace"), err.read_text(encoding="utf-8", errors="replace"), data, why
+
+
+def run_parts(work: Path, jobs: int):
+    """Run PARTS, at most `jobs` at once; print each part in one piece and add its cases to checks, fails and skips."""
+    live, futures = set(), {}
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    order = list(PARTS) if jobs == 1 else sorted(PARTS, key=lambda n: SLOW_FIRST.index(n) if n in SLOW_FIRST else len(SLOW_FIRST))
+    try:
+        for name in order:
+            futures[name] = pool.submit(run_part, name, PARTS.index(name), work, live)
+        for name in PARTS:
+            try:
+                out, err, data, why = futures[name].result()
+            except Exception as x:
+                out, err, data, why = "", "", None, f"did not run: {type(x).__name__}: {x}"
+            sys.stdout.write(out if not out or out.endswith("\n") else out + "\n")
+            sys.stdout.flush()
+            sys.stderr.write(err)
+            sys.stderr.flush()
+            if why:   # not `FAIL ...`: dev/mutation_probe.py counts such a line as a case that went red, and this part has crashed
+                print(f"PART-FAIL {name}  <- {why}", flush=True)
+                checks.append(f"part {name}")
+                fails.append(f"part {name}")
+            else:
+                checks.extend(data["checks"])
+                fails.extend(data["fails"])
+                skips.extend(data["skips"])
+    finally:
+        for f in futures.values():
+            f.cancel()
+        for p in list(live):
+            kill_tree(p)
+        pool.shutdown()
+
+
+def run_child(name: str, work: Path, result: Path) -> int:
+    sys.argv = sys.argv[:1]   # in-process code of a case sees no option of ours
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace", line_buffering=True)   # a crash keeps the lines so far
+    isolate_home(work)
+    globals()["section_" + name](work)
+    result.write_text(json.dumps({"part": name, "checks": checks, "fails": fails, "skips": skips}), encoding="utf-8")
+    return 0
+
+
+def main() -> int:
+    t0 = time.time()
+    if sys.argv[1:2] == ["--part"]:
+        return run_child(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
+    sys.stdout.reconfigure(errors="backslashreplace")
+    args, jobs = sys.argv[1:], min(DEFAULT_JOBS, os.cpu_count() or 1)
+    for i, a in enumerate(args):
+        if a == "--jobs" or a.startswith("--jobs="):
+            value, used = (args[i + 1] if i + 1 < len(args) else "", 2) if a == "--jobs" else (a[7:], 1)
+            if not re.fullmatch("[1-9][0-9]*", value):
+                print("usage: selftest.py [--jobs N] [workdir] | selftest.py --lint-only   (N = 1 or more)")
+                return 2
+            jobs = int(value)
+            del args[i:i + used]
+            break
+    given = bool(args) and not args[0].startswith("-")
+    work = Path(args[0]).resolve() if given else Path(tempfile.mkdtemp(prefix="awkit_selftest_")).resolve()  # resolve: an 8.3 TEMP (RUNNER~1) breaks a194/l15c
+    scratch = None if given else work   # only a dir this run made is this run's to remove
+    work.mkdir(parents=True, exist_ok=True)
+    print(f"awkit selftest | kit={KIT} | python={sys.version.split()[0]} | bash={BASH or 'NONE'} | work={work}", flush=True)
+    if "--lint-only" in args:
+        section_lint(work)
+        return finish(t0, scratch)
+    own = work / "t"   # AUD-217: nothing of this run stays in the shared temp folder, so two runs at once do not see each other
+    own.mkdir(exist_ok=True)
+    os.environ.update(TEMP=str(own), TMP=str(own), TMPDIR=str(own))
+    tempfile.tempdir = None
+    run_parts(work, jobs)
+    # ---- every pristine check must still exist (allowing a documented rename)
+    missing = [n for n in PRISTINE_NAMES if n not in checks and n not in skips]
+    check("all 34 pristine checks still exist", not missing, missing)
+    return finish(t0, scratch)
 
 
 if __name__ == "__main__":

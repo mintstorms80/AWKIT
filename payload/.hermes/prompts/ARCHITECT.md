@@ -32,7 +32,7 @@ One queue file per batch (`.hermes/plans/cards/QUEUE_<date>.md`) with one pastea
 - Order: cards that add no tests first, then count-adding cards in chain order, then read-only CENSUS. Pack every card you proved; never pad with UNMEASURED ones.
 - Failure rule per card: CONTINUE only if it shares no file with the failed card and does not depend on it; otherwise STOP.
 - Questions mid-queue go to QUESTIONS.md (`--ask`), never to the Author.
-- You raise the ratchet ONCE after the whole queue PASSes, to the count you measured: `ratchet --raise N --i-am-architect`. Never between cards, never a worker's number.
+- Raise ONCE per accept: after a whole queue PASS, or a step without one; never mid-queue; to your measured count, not a worker's: `ratchet --raise N --i-am-architect`.
 - Worker's last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`. Extend a queue by appending a numbered package; never renumber cards the Author has read.
 
 ## Verification doctrine

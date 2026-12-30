@@ -26,6 +26,7 @@ The steps by hand:
 python3 init_project.py /path/to/project --name MyProject --lang en --owner "<Owner>"   # never overwrites; collisions -> kit_stage/
 python3 selftest.py            # proves the kit end to end (green + red paths), plus kit-lint on the payload
 python3 selftest.py --lint-only
+python3 selftest.py --jobs 1    # one part at a time; the default runs up to 4 parts side by side
 cd /path/to/project
 python3 -I -B tools/aw.py doctor          # read-only health: python, PY, TEST_CMD, PYTHONPATH, git-bash/WSL, line endings, git identity
 # 1 edit tools/kit.env (PY, TEST_CMD, COUNT_REGEX)
