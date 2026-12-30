@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 2.9.18 - 2026-12-25 (M-17; AUD-201)
+- `roles/stuck.py` (new, S-275), `install_roles.py`, `roles/README.md`, `docs/HONEST_LIMITS.md`, `selftest.py`: `--target dsh` also writes `stuck.py` into the bundle folder, and the conductor's preset names it. It lists the DSH children working now, since when each is silent (20 min or more = probably stuck) and the command it waits on; read-only; a log that cannot be read is said as UNREADABLE, never as calm. Projects and their upgrades are not touched. Not yet tried on a live stuck child. New cases sk1..sk7, st1..st5.
+- `roles/aw-card-guard.mjs` (new), `install_roles.py`, `roles/README.md`, `selftest.py` (S-274): `--target dsh` installs a guard for the card engineer's preset only: dry-runs, card checks and the full gate are refused in its own shell and go to `helper`; `# aw-own: <reason>` lets a command pass. `--doctor` warns while the guard is missing or outdated. New cases gd1..gd7 (two of them need node).
+- `dev/release.py` (new, S-249): `--staging DIR --release DIR --dry-run` checks the preconditions of a release (both trees clean, origin/main of staging = the release HEAD, no change made only in the release folder, a higher KIT_VERSION, the top CHANGELOG heading, a non-empty file list, every `*.cmd` CRLF in an archive) and prints the six steps with their commands. It is read-only; execution is not built. Step 3 also re-writes the launchers in the release folder, because git leaves an unchanged file with its old line endings. New cases rl1..rl15.
+- `.gitattributes` (S-249; AUD-201): `*.cmd text eol=crlf`, so the launchers are CRLF in every checkout and zip (2.9.17 gave four of them LF). An upgrade keeps the line endings a project already has. New case crlf1; case e6 no longer demands LF.
+- `selftest.py` (S-273; AUD-211): red-path checks for the two wrappers: a failing suite through `tools/gate.sh` and a failing audit through `tools/re_audit.sh` must give an exit code other than 0 and the FAIL line. Before, `; exit 0` after the last line of gate.sh left every check green.
+
 ## 2.9.17 - 2026-12-24 (M-28; AUD-199, AUD-200)
 - `payload/tools/aw.py`, `selftest.py` (S-246; AUD-199): `next-id` counts a register row written `- AUD-N (...)` as well as `- AUD-N | ...`, for every id kind; before, it could give an id that was in use. An id inside prose still does not count. New case nid1.
 - `.gitattributes` (new, S-246; AUD-200): text files are LF in every checkout, so a clone with `core.autocrlf=true` passes the selftest; `upgrade_kit.cmd` is not converted and stays CRLF.

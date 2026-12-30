@@ -18,4 +18,8 @@ It writes a plugin bundle (default folder `~/.aw-kit/dsh-roles`) with the agent 
 
 A child role runs on the model of the session that starts it, unless `tools/kit.env` names one: `DSH_MODEL_CARDS`, `DSH_MODEL_WORKER`, `DSH_MODEL_HELPER`, each `<provider>/<model>` as DSH lists them. `EFFORT_DEFAULT` (card engineer) and `EFFORT_WORKER` go with such a model; the level must be one that the model accepts. Run the installer from the project folder, so that it reads that project's `kit.env`.
 
+The bundle also holds `aw-card-guard.mjs`, a plugin that only the `awkit-card-engineer` preset mounts, by its absolute path in the bundle folder (move the folder: run the installer again). In that preset a `pwsh` or `bash` command with `aw.py dry-run`, `card-lint` or `queue-check`, `bash tools/gate.sh` or the package manager's `gate` is refused: that work belongs to `helper`. The escape, for confidential output the helper may not read or a row it already failed on, is a line `# aw-own: <reason>` in the command; without a reason it is refused. `node aw-card-guard.mjs --self-test` checks the file. It is a reminder against drift, not a sandbox.
+
+The bundle also holds `stuck.py` (read-only): which child is working, since when it is silent, which command it waits on. Only the `awkit-conductor` preset names it, by its absolute path; `--role conductor` installs it.
+
 Written for the preset format of DSH 0.3.0-rc.5.

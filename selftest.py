@@ -6,6 +6,7 @@ The scratch dir it made itself (awkit_selftest_*) is removed on PASS and kept on
   --lint-only   run only the kit-lint section (fast, no install)
 Env: AW_BASH=<path to bash> forces the shell used by the wrapper checks (a bare `bash` from Python on Windows is WSL)."""
 import importlib.util
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True   # kit-lint imports aw.py: a .pyc left in payload/ would be installed into every project
@@ -2259,6 +2261,10 @@ def section_dsh(work: Path, kit: Path = KIT):
         d = load(home / "package.json") or {}
         return d.get("dsh", {}).get("bundle", {}).get("patch")
 
+    def stuck_line(home):
+        return (f'\n- A child that seems stuck: run `python3 -I -B "{Path(os.path.abspath(home / "stuck.py")).as_posix()}"` first; '
+                "look into logs or processes only for the child it flags.\n")
+
     every = [f"./presets/{r}.patch.yml" for r in ROLE_NAMES]
     H = base / "bundle"
     rc, out = ir("--target", "dsh", home=H)
@@ -2275,10 +2281,11 @@ def section_dsh(work: Path, kit: Path = KIT):
         host = (kit / "roles/host-dsh.md").read_bytes()
         texts = {r: (kit / f"roles/{r}.md").read_bytes() for r in ROLE_NAMES}
         texts["conductor"] = texts["strategist"] + b"\n" + texts["conductor"]
-        wrong = [r for r, c in got.items() if plugins(c)["persona"]["config"]["prefix"].encode("utf-8") != (texts[r] + b"\n" + host).replace(b"\r\n", b"\n")
+        extra = {"conductor": stuck_line(H).encode("utf-8")}
+        wrong = [r for r, c in got.items() if plugins(c)["persona"]["config"]["prefix"].encode("utf-8") != (texts[r] + b"\n" + host).replace(b"\r\n", b"\n") + extra.get(r, b"")
                  or plugins(c)["tool-fs-search"].get("config") != {"sampleOverCapGlobResults": False}]
         wrong += [k for k, rx in ROLE_BANNED if rx.search(host.decode("utf-8"))]
-        check("s3 dsh: each persona is the role text plus the DSH host note (nothing of one owner in it), and tool-fs-search carries the setting DSH requires", not wrong, wrong)
+        check("s3 dsh: each persona is the role text plus the DSH host note (nothing of one owner in it; the conductor also gets the stuck line), and tool-fs-search carries the setting DSH requires", not wrong, wrong)
         tools = {r: agents(c) for r, c in got.items()}
         ids = {c["id"] for c in got.values()}
         check("s4 dsh: the conductor starts card_engineer, worker and helper on installed presets; the card engineer's helper reaches depth 2; "
@@ -2333,6 +2340,242 @@ def section_dsh(work: Path, kit: Path = KIT):
           "says OK without claiming DSH loaded it; the DSH folder is never written",
           rc == 0 and out.startswith("WARN dsh: missing ") and "--target dsh --apply" in out and rca == 0 and listed(user / ".aw-kit/dsh-roles") == every
           and rc2 == 0 and out2.startswith("OK dsh:") and "not checked" in out2 and sorted(tree(dshome)) == ["cordis.patch.yml"], (out, rca, outa, out2))
+
+    # ---- S-274: the card engineer's guard comes with the bundle
+    name, src = "aw-card-guard.mjs", (kit / "roles/aw-card-guard.mjs").read_bytes().replace(b"\r\n", b"\n")
+
+    def guard_state(out):
+        return re.findall(r"^GUARD (MISSING|SAME|OUTDATED|CHANGED)\b", out, re.M)
+
+    G = base / "guard"
+    rc0, out0 = ir("--target", "dsh", home=G)
+    planned = G.exists()
+    rc, out = ir("--target", "dsh", "--apply", home=G)
+    manifest = load(G / "presets/.aw-roles.json") or {}
+    check("gd1 dsh guard: the plan says GUARD MISSING and writes nothing; --apply writes the kit's guard into the bundle folder before the card "
+          "engineer's preset and records it in the manifest",
+          rc0 == 0 and guard_state(out0) == ["MISSING"] and not planned and rc == 0 and guard_state(out) == ["SAME"] and (G / name).read_bytes() == src
+          and name in manifest and 0 <= out.find("\nGUARD ") < out.find("\nROLE card-engineer "), (rc0, out0, rc, out, manifest))
+    rc, out = ir("--target", "dsh", "--apply", home="relative guard", cwd=G.parent)
+    rows = {r: [p["name"] for p in (preset(base / "relative guard", r) or {}).get("plugins", []) if p["id"] == "aw-card-guard"] for r in ROLE_NAMES}
+    want = Path(os.path.abspath(base / "relative guard" / name))
+    check("gd2 dsh guard: exactly the card engineer's preset has the plugin row, and it names the installed file by its absolute path "
+          "with forward slashes (also for a relative --home)",
+          rc == 0 and rows == {r: [want.as_posix()] if r == "card-engineer" else [] for r in ROLE_NAMES} and want.is_file(), (rc, rows, out))
+    (G / name).write_bytes(b"// mine\n")
+    rc, out = ir("--target", "dsh", "--apply", home=G)
+    rcc, _ = ir("--target", "dsh", "--check", home=G)
+    kept = (G / name).read_bytes()
+    (G / name).write_bytes(src)
+    (K / "roles/helper.md").write_bytes((kit / "roles/helper.md").read_bytes())
+    (K / "roles" / name).write_bytes(src + b"// newer\n")
+    rc0, out0 = ir("--target", "dsh", home=G, k=K)
+    rc2, out2 = ir("--target", "dsh", "--apply", home=G, k=K)
+    baks = list(G.glob(name + ".bak-*"))
+    check("gd3 dsh guard: an edited guard is CHANGED, keeps its bytes and --apply and --check exit 1; a newer kit guard is OUTDATED and is "
+          "replaced with a backup",
+          rc == 1 and rcc == 1 and guard_state(out) == ["CHANGED"] and kept == b"// mine\n" and guard_state(out0) == ["OUTDATED"] and rc2 == 0
+          and (G / name).read_bytes() == src + b"// newer\n" and len(baks) == 1 and baks[0].read_bytes() == src, (rc, rcc, out, out0, rc2, out2))
+    W, E = base / "guard worker", base / "guard cards"
+    rc, out = ir("--target", "dsh", "--role", "worker", "--apply", home=W)
+    rcc, outc = ir("--target", "dsh", "--role", "worker", "--check", home=W)
+    rc2, out2 = ir("--target", "dsh", "--role", "card-engineer", "--apply", home=E)
+    check("gd4 dsh guard: --role worker neither writes nor needs it; --role card-engineer writes it",
+          rc == 0 and rcc == 0 and not (W / name).exists() and "GUARD " not in out + outc and rc2 == 0 and guard_state(out2) == ["SAME"]
+          and (E / name).is_file(), (rc, out, rcc, outc, rc2, out2))
+    B = user / ".aw-kit/dsh-roles"
+    (B / name).unlink()
+    rc, out = ir("--doctor")
+    (B / name).write_bytes(src)
+    rc2, out2 = ir("--doctor", k=K)
+    check("gd5 dsh guard: --doctor says WARN, not OK, while the guard is missing or outdated",
+          out.startswith("WARN dsh: missing card-guard") and out2.startswith("WARN dsh: ") and "outdated card-guard" in out2, (rc, out, rc2, out2))
+    # ---- S-275: stuck.py comes with the bundle, for the conductor
+    tname, tsrc = "stuck.py", (kit / "roles/stuck.py").read_bytes().replace(b"\r\n", b"\n")
+
+    def tool_state(out):
+        return re.findall(r"^STUCK (MISSING|SAME|OUTDATED|CHANGED)\b", out, re.M)
+
+    S = base / "stuck tool"
+    rc0, out0 = ir("--target", "dsh", home=S)
+    planned = S.exists()
+    rc, out = ir("--target", "dsh", "--apply", home=S)
+    manifest = load(S / "presets/.aw-roles.json") or {}
+    check("st1 dsh stuck: the plan says STUCK MISSING and writes nothing; --apply writes the kit's stuck.py into the bundle folder before the "
+          "conductor's preset and records it in the manifest",
+          rc0 == 0 and tool_state(out0) == ["MISSING"] and not planned and rc == 0 and tool_state(out) == ["SAME"] and (S / tname).read_bytes() == tsrc
+          and tname in manifest and 0 <= out.find("\nSTUCK ") < out.find("\nROLE conductor "), (rc0, out0, rc, out, manifest))
+    rc, out = ir("--target", "dsh", "--apply", home="relative stuck", cwd=S.parent)
+    heads = {r: plugins(preset(base / "relative stuck", r))["persona"]["config"]["prefix"] for r in ROLE_NAMES if preset(base / "relative stuck", r)}
+    named = re.findall(r'python3 -I -B "([^"\n]+stuck\.py)"', heads.get("conductor", ""))
+    rcr, outr = sh([sys.executable, "-I", "-B", named[0] if named else "no file named", "--self-test"], cwd=user)
+    check("st2 dsh stuck: the line stands in the conductor's preset only and names the installed file by its absolute, quoted path with forward "
+          "slashes (also for a relative --home); that file exists and runs",
+          rc == 0 and len(heads) == 5 and [r for r, h in heads.items() if "stuck" in h] == ["conductor"]
+          and heads["conductor"].endswith(stuck_line(base / "relative stuck")) and named == [Path(os.path.abspath(base / "relative stuck" / tname)).as_posix()]
+          and rcr == 0 and "STUCK SELFTEST PASS" in outr, (rc, named, rcr, outr))
+    (S / tname).write_bytes(b"# mine\n")
+    rc, out = ir("--target", "dsh", "--apply", home=S)
+    rcc, _ = ir("--target", "dsh", "--check", home=S)
+    kept = (S / tname).read_bytes()
+    (S / tname).write_bytes(tsrc)
+    (K / "roles" / tname).write_bytes(tsrc + b"# newer\n")
+    (K / "roles/aw-card-guard.mjs").write_bytes((kit / "roles/aw-card-guard.mjs").read_bytes())
+    rc0, out0 = ir("--target", "dsh", home=S, k=K)
+    rc2, out2 = ir("--target", "dsh", "--apply", home=S, k=K)
+    baks = list(S.glob(tname + ".bak-*"))
+    check("st3 dsh stuck: an edited stuck.py is CHANGED, keeps its bytes and --apply and --check exit 1; a newer kit file is OUTDATED and is "
+          "replaced with a backup",
+          rc == 1 and rcc == 1 and tool_state(out) == ["CHANGED"] and kept == b"# mine\n" and tool_state(out0) == ["OUTDATED"] and rc2 == 0
+          and (S / tname).read_bytes() == tsrc + b"# newer\n" and len(baks) == 1 and baks[0].read_bytes() == tsrc, (rc, rcc, out, out0, rc2, out2))
+    W, E, C = base / "stuck worker", base / "stuck cards", base / "stuck conductor"
+    rc, out = ir("--target", "dsh", "--role", "worker", "--apply", home=W)
+    rcc, outc = ir("--target", "dsh", "--role", "card-engineer", "--apply", home=E)
+    rc2, out2 = ir("--target", "dsh", "--role", "conductor", "--apply", home=C)
+    check("st4 dsh stuck: --role worker and --role card-engineer neither write nor need it; --role conductor writes it",
+          rc == 0 and rcc == 0 and not (W / tname).exists() and not (E / tname).exists() and "STUCK " not in out + outc and rc2 == 0
+          and tool_state(out2) == ["SAME"] and (C / tname).is_file(), (rc, out, rcc, outc, rc2, out2))
+    B = user / ".aw-kit/dsh-roles"
+    (B / tname).unlink()
+    rc, out = ir("--doctor")
+    (B / tname).write_bytes(tsrc)
+    rc2, out2 = ir("--doctor", k=K)
+    check("st5 dsh stuck: --doctor says WARN, not OK, while stuck.py is missing or outdated",
+          out.startswith("WARN dsh: missing stuck-tool") and out2.startswith("WARN dsh: ") and "outdated stuck-tool" in out2, (rc, out, rc2, out2))
+
+    names = ("gd6 dsh guard: node aw-card-guard.mjs --self-test ends with CARD-GUARD SELFTEST PASS and exit 0",
+             "gd7 dsh guard: mounted on a fake ctx it denies each refused form in pwsh and bash, also with an empty escape, and passes an escape "
+             "with a reason, another tool and a harmless command; an import runs no self-test")
+    node = shutil.which("node")
+    if not node:
+        for n in names:
+            skip(n, "no node on PATH")
+        return
+    rc, out = sh([node, kit / "roles" / name, "--self-test"], cwd=base)
+    check(names[0], rc == 0 and out.strip().splitlines()[-1:] != [] and out.strip().splitlines()[-1].startswith("CARD-GUARD SELFTEST PASS"), (rc, out))
+    deny = ["python3 -I -B tools/aw.py dry-run T-7", "python3 tools/aw.py card-lint cards/T-7.md --strict", "python3 tools/aw.py queue-check q.md",
+            "cd x && bash tools/gate.sh T-7", "pnpm gate", "npm run gate", "yarn run gate", "bash tools/gate.sh active # aw-own:",
+            "bash tools/gate.sh active\n# aw-own:   \necho done"]
+    cases = [[t, c, "deny"] for t in ("pwsh", "bash") for c in deny]
+    cases += [["pwsh", "bash tools/gate.sh active\n# aw-own: the helper may not read this", "next"], ["read", deny[0], "next"],
+              ["pwsh", "git status --short", "next"], ["bash", "python3 tools/aw.py next-id T", "next"]]
+    probe = base / "probe.mjs"
+    probe.write_text(
+        "import { pathToFileURL } from 'node:url';\n"
+        "import { readFileSync } from 'node:fs';\n"
+        "const plugin = await import(pathToFileURL(process.argv[2]).href);\n"
+        "const hooks = {};\n"
+        "plugin.apply({ on: (event, fn) => { hooks[event] = fn; } });\n"
+        "const got = JSON.parse(readFileSync(process.argv[3], 'utf8')).map(([tool, command]) => {\n"
+        "  const r = hooks['tools/pre-execute']({ name: tool, arguments: { command } }, () => 'next');\n"
+        "  return r === 'next' ? 'next' : r.kind === 'deny' && r.reason.includes('aw-own') ? 'deny' : 'other';\n"
+        "});\n"
+        "console.log(JSON.stringify({ name: plugin.name, inject: plugin.inject, got }));\n", encoding="utf-8", newline="\n")
+    (base / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    rc, out = sh([node, probe, G.parent / "relative guard" / name, base / "cases.json", "--self-test"], cwd=base)
+    try:
+        res = json.loads(out)
+    except ValueError:
+        res = {}
+    check(names[1], rc == 0 and res.get("name") == "aw-card-guard" and res.get("inject") == ["tools"]
+          and res.get("got") == [c[2] for c in cases], (rc, out))
+
+
+def section_stuck(work: Path, kit: Path = KIT):
+    """S-275: roles/stuck.py on made-up DSH logs: the right children, nothing written, and never calm about a log it could not read."""
+    print("\n-- stuck.py (S-275: made-up DSH logs only)")
+    tool = kit / "roles/stuck.py"
+    base = work / "stuck"
+    base.mkdir()
+    zstd = shutil.which("zstd")
+    now = int(time.time() * 1000)
+
+    def run(home, *a, **env):
+        return sh([sys.executable, "-I", "-B", tool, *a], cwd=base, env={"DSH_HOME": str(home), **env})
+
+    def pack(text):
+        return subprocess.run([zstd, "-q", "-c"], input=text.encode("utf-8"), capture_output=True, check=True).stdout
+
+    def log(home, sid, data, name="session.v4.jsonl.zstd"):
+        d = home / "sessions/proj" / sid
+        d.mkdir(parents=True)
+        (d / name).write_bytes(data)
+        return d / name
+
+    def child(label, started, last, done=False, origin="subagent", command=None):
+        ago = lambda m: now - m * 60000
+        ev = [{"type": "session", "origin": origin, "createdAt": ago(started), "agentPreset": "preset-" + label, "cwd": "C:/work/alpha", "time": ago(started)},
+              {"type": "subagent/descriptor", "data": {"label": label}, "time": ago(started)},
+              {"type": "turn/start", "time": ago(started)},
+              {"type": "tool/call", "time": ago(last), "data": {"callId": "c1", "name": "pwsh", "arguments": json.dumps({"command": command or "run " + label})}}]
+        if done:
+            ev.append({"type": "turn/end", "time": ago(last)})
+        return "".join(json.dumps(e) + "\n" for e in ev)
+
+    def tree(d):
+        return {p.relative_to(d).as_posix(): (p.read_bytes() if p.is_file() else None, p.stat().st_mtime_ns) for p in sorted(d.rglob("*"))}
+
+    def calm(out):
+        return "No working child" in out
+
+    rc, out = sh([sys.executable, "-I", "-B", tool, "--self-test"], cwd=base)
+    check("sk1 stuck: --self-test ends with STUCK SELFTEST PASS and exit 0", rc == 0 and (out.strip().splitlines() or [""])[-1].startswith("STUCK SELFTEST PASS"), (rc, out))
+
+    N = base / "no zstd"
+    log(N, "a", b"not read")
+    rc, out = run(N, PATH="")
+    check("sk2 stuck: without a zstd program it says UNREADABLE and zstd, exits 2 and never says that no child is working",
+          rc == 2 and out.startswith("UNREADABLE") and "zstd" in out and not calm(out), (rc, out))
+
+    E, user = base / "empty", base / "home only"
+    (E / "sessions").mkdir(parents=True)
+    rc, out = run(base / "nowhere")
+    rc2, out2 = run(E)
+    rc3, out3 = run("", HOME=str(user), USERPROFILE=str(user))
+    rc4, out4 = run(E, "soon")
+    check("sk3 stuck: no sessions folder or no log in it is UNREADABLE with exit 2, not calm; without DSH_HOME the .dsh of the home folder is read; a bad argument is usage, exit 2",
+          (rc, rc2, rc3, rc4) == (2, 2, 2, 2) and all(o.startswith("UNREADABLE") and not calm(o) for o in (out, out2, out3))
+          and str(user / ".dsh" / "sessions") in out3 and out4.startswith("usage:"), (rc, out, rc2, out2, rc3, out3, rc4, out4))
+
+    names = ("sk4 stuck: a silent child, a working child and one over an hour are listed with the command each waits on; a finished child and the root session are not; a half-written last frame is tolerated",
+             "sk5 stuck: the sessions folder has the same bytes and times after the runs",
+             "sk6 stuck: a log with no events or only another log name is UNREADABLE, exit 2 and not calm; beside one readable log it is counted and the exit is 0",
+             "sk7 stuck: a log older than the hours asked for is not listed (default 6) and is with more hours")
+    if not zstd:
+        for n in names:
+            skip(n, "no zstd on PATH")
+        return
+    H = base / "dsh"
+    log(H, "a", pack(child("silent", 50, 30, command="sleep   999\nnow")))
+    half = pack(json.dumps({"type": "tool/result", "data": {"message": {"toolCallId": "c1"}}, "time": now}) + "\n")
+    log(H, "b", pack(child("busy", 10, 1) + '{"type": "turn/en') + half[:len(half) // 2])
+    log(H, "c", pack(child("finished", 40, 30, done=True)))
+    log(H, "d", pack(child("root", 40, 30, origin="user")))
+    log(H, "e", pack(child("long", 70, 2)))
+    before = tree(H)
+    rc, out = run(H)
+    blocks = {b.strip().split("\n")[0].split(" | ")[-1]: b for b in out.split("\n\n") if " | " in b}
+    check(names[0], rc == 0 and sorted(x.strip() for x in blocks) == ["busy", "long", "silent"] and "alpha | preset-silent | silent" in out
+          and "SILENT 30 min - probably stuck" in blocks.get("silent", "") and "waiting 30 min: pwsh  sleep 999 now" in blocks.get("silent", "")
+          and "\n   working; started 10 min ago" in blocks.get("busy", "") and "run busy" in blocks.get("busy", "")
+          and "working over an hour" in blocks.get("long", "") and not calm(out) and "UNREADABLE" not in out, (rc, out))
+    run(H, "1000")
+    check(names[1], tree(H) == before, sorted(tree(H)))
+    U = base / "unreadable"
+    log(U, "a", b"garbage, not zstd")
+    log(U, "b", pack(child("old name", 5, 1)), name="session.v9.jsonl.zstd")
+    rc, out = run(U)
+    log(U, "c", pack(child("finished", 40, 30, done=True)))
+    rc2, out2 = run(U)
+    check(names[2], rc == 2 and out.count("UNREADABLE ") == 2 and "another name" in out and "2 log(s) could not be read" in out and not calm(out)
+          and rc2 == 0 and out2.count("UNREADABLE ") == 2 and "No working child in the 1 log(s) read" in out2 and "2 log(s) could not be read" in out2, (rc, out, rc2, out2))
+    O = base / "old"
+    f = log(O, "a", pack(child("yesterday", 700, 600)))
+    os.utime(f, (now / 1000 - 10 * 3600,) * 2)
+    rc, out = run(O)
+    rc2, out2 = run(O, "12")
+    check(names[3], rc == 0 and "no session log was written in the last 6 h (1 older" in out and "yesterday" not in out
+          and rc2 == 0 and "| yesterday" in out2, (rc, out, rc2, out2))
 
 
 # ---- S-236: the kit holds nothing of one owner; the kit folder comes from where the kit really is
@@ -2971,6 +3214,172 @@ def section_learn(work):
           bool(out) and out[-1] == "HARVEST projects=2 suggestions=3 families=2 cross_project=1", out[-3:])
 
 
+def section_release(work):
+    """M-17 (2.9.18, S-249): dev/release.py --dry-run prints the preconditions and the commands of a release (rl1-rl14); *.cmd are CRLF in an archive (AUD-201)."""
+    REL = str(KIT / "dev/release.py")
+    base = work / "rel ease"
+    base.mkdir()
+    cfg = base / "gitconfig"
+    cfg.write_text("[user]\n\tname = T\n\temail = t@e\n[core]\n\tautocrlf = false\n", encoding="utf-8", newline="\n")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=str(cfg), GIT_CONFIG_NOSYSTEM="1")
+
+    def g(d, *a):
+        r = subprocess.run(["git", "-C", str(d), *a], capture_output=True, env=env, timeout=120)
+        assert r.returncode == 0, (a, r.stderr)
+        return r.stdout
+
+    def put(d, rel, data):
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_bytes(data)
+
+    def commit(d, msg="c"):
+        g(d, "add", "-A")
+        g(d, "commit", "-q", "-m", msg)
+
+    def init(d):
+        d.mkdir(parents=True)
+        g(d, "init", "-q")
+        g(d, "symbolic-ref", "HEAD", "refs/heads/main")
+
+    R, S = base / "green/the release", base / "green/the staging"
+    init(R)
+    for rel, data in ((".gitattributes", (KIT / ".gitattributes").read_bytes()), ("CHANGELOG.md", b"# C\n\n## 2.0.0 - d\n"),
+                      ("payload/.aw/KIT_VERSION", b"2.0.0\n"), ("payload/tools/kit.env", b"A=\n"), ("run.cmd", b"@echo off\r\n"),
+                      ("upgrade_kit.cmd", b"@echo off\r\n"), ("a.txt", b"one\n"), ("gone.txt", b"g\n")):
+        put(R, rel, data)
+    commit(R)
+    subprocess.run(["git", "clone", "-q", str(R), str(S)], check=True, capture_output=True, env=env, timeout=120)
+    for rel, data in (("CHANGELOG.md", b"# C\n\n## 2.0.1 - d\n\n## 2.0.0 - d\n"), ("payload/.aw/KIT_VERSION", b"2.0.1\n"),
+                      ("payload/tools/kit.env", b"A=\nB=\n"), ("a.txt", b"two\n"), ("new dir/new file.txt", b"n\n")):
+        put(S, rel, data)
+    (S / "gone.txt").unlink()
+    commit(S)
+
+    def pair(name):
+        shutil.copytree(base / "green", base / name)
+        g(base / name / "the staging", "remote", "set-url", "origin", str(base / name / "the release"))
+        return base / name / "the release", base / name / "the staging"
+
+    def run(r_, s_, *extra):
+        p = subprocess.run([sys.executable, "-I", "-B", REL, "--staging", str(s_), "--release", str(r_), "--dry-run", *extra],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=300)
+        out = p.stdout.splitlines()
+        return p.returncode, out, sorted(ln.split()[2].rstrip(":") for ln in out if ln.startswith("PRE FAIL "))
+
+    def snap(d):
+        return {f.relative_to(d).as_posix(): f.read_bytes() for f in sorted(d.rglob("*")) if f.is_file()}
+
+    def status(d):
+        return g(d, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+
+    os.utime(S / "run.cmd", (1, 1))
+    os.utime(R / "run.cmd", (1, 1))   # a plain `git status` would now rewrite the index
+    before = snap(R), snap(S), status(R), status(S)
+    rc, out, bad = run(R, S)
+    text = "\n".join(out)
+    after = snap(R), snap(S), status(R), status(S)
+    check("rl1 release.py --dry-run on a green pair: exit 0, seven PRE OK, STEP 1..6, last line `RELEASE PLAN steps=6 pre_failed=0`",
+          rc == 0 and not bad and sum(x.startswith("PRE OK ") for x in out) == 7 and [x.split()[1] for x in out if x.startswith("STEP ")] == list("123456")
+          and out[-1:] == ["RELEASE PLAN steps=6 pre_failed=0"], (rc, bad, out[-40:]))
+    check("rl2 release.py --dry-run leaves both folders byte-identical (.git too) and `git status` unchanged", rc == 0 and before == after,
+          [k for i in (0, 1) for k in set(before[i]) | set(after[i]) if before[i].get(k) != after[i].get(k)])
+    check("rl3 release.py prints the file list with its A/M/D letters and the kit.env baseline reminder; without --project the words PROJECT LIST NEEDED",
+          {"FILE A new dir/new file.txt", "FILE M a.txt", "FILE D gone.txt"} <= set(out) and "--allow tools/kit.env" in text and "PROJECT LIST NEEDED" in text, out[:40])
+    cmds = [x.strip() for x in out if x.startswith("  ") and not x.strip().startswith("#")]
+    check("rl4 a path with a space stays quoted in every printed command, and no command adds with -A",
+          bool(cmds) and any("rel ease" in c for c in cmds) and not any("rel ease" in re.sub(r'"[^"]*"', "", c) for c in cmds)
+          and not any(" add -A" in c for c in cmds), cmds)
+    r2, s2 = pair("projects")
+    rc, out, bad = run(r2, s2, "--project", str(base / "my proj"))
+    hit = [x for x in out if "upgrade_project.py" in x and "my proj" in x]
+    check("rl5 release.py --project prints one upgrade_project.py dry run and one --apply per project",
+          rc == 0 and len(hit) == 2 and not hit[0].endswith("--apply") and hit[1].endswith("--apply") and "PROJECT LIST NEEDED" not in "\n".join(out), hit)
+    p = subprocess.run([sys.executable, "-I", "-B", REL, "--staging", str(S), "--release", str(R)], capture_output=True, text=True, env=env, timeout=120)
+    check("rl6 release.py without --dry-run exits 2, says execution is not built and writes nothing",
+          p.returncode == 2 and "execution is not built" in p.stdout and (snap(R), snap(S)) == before[:2], (p.returncode, p.stdout, p.stderr))
+
+    def red(label, name, want, breaker):
+        r_, s_ = pair(name)
+        breaker(r_, s_)
+        rc, out, bad = run(r_, s_)
+        check(label, rc == 1 and bad == sorted(want) and out[-1:] == [f"RELEASE PLAN steps=6 pre_failed={len(want)}"], (rc, bad, out[:30]))
+
+    def edit(changes):
+        def f(r_, s_):
+            for rel, data in changes:
+                put(s_, rel, data)
+            commit(s_)
+        return f
+
+    def release_only(r_, s_):
+        put(r_, "only.txt", b"o\n")
+        commit(r_)
+        g(s_, "fetch", "-q", "origin")
+
+    def lf_cmd(r_, s_):
+        put(s_, "run.cmd", b"@echo off\r\n")   # CRLF in the working tree, LF in an archive: the working tree must not be asked
+        put(s_, ".gitattributes", b"* text=auto eol=lf\nupgrade_kit.cmd -text\n")
+        commit(s_)
+
+    red("rl7 RED: an untracked file in the staging tree -> PRE FAIL clean only", "dirty_s", ["clean"], lambda r_, s_: put(s_, "x.txt", b"x\n"))
+    red("rl7b RED: an untracked file in the release folder -> PRE FAIL clean only", "dirty_r", ["clean"], lambda r_, s_: put(r_, "x.txt", b"x\n"))
+    red("rl8 RED: a release commit that staging has not fetched -> PRE FAIL origin-head only", "behind", ["origin-head"],
+        lambda r_, s_: g(r_, "commit", "-q", "--allow-empty", "-m", "e"))
+    red("rl9 RED: a change made only in the release folder -> PRE FAIL release-history only", "undo", ["release-history"], release_only)
+    red("rl10 RED: KIT_VERSION of staging not higher than the release's -> PRE FAIL version only", "samever", ["version"],
+        edit((("CHANGELOG.md", b"# C\n\n## 2.0.0 - d\nx\n"), ("payload/.aw/KIT_VERSION", b"2.0.0\n"))))
+    red("rl11 RED: the top CHANGELOG heading names another version -> PRE FAIL changelog only", "log", ["changelog"],
+        edit((("CHANGELOG.md", b"# C\n\n## 2.0.0 - d\n"),)))
+    red("rl12 RED: staging equal to the release -> PRE FAIL file-list (and version: an equal tree has an equal version)", "empty", ["file-list", "version"],
+        lambda r_, s_: g(s_, "reset", "-q", "--hard", "origin/main"))
+    red("rl13 RED: an archive would hold an LF .cmd (working tree CRLF) -> PRE FAIL cmd-crlf only", "lfcmd", ["cmd-crlf"], lf_cmd)
+
+    if BASH:   # step 3 is run as printed, on its own pair
+        r_, s_ = pair("run3")
+        rc, out, bad = run(r_, s_)
+        a = next((i for i, x in enumerate(out) if x.startswith("STEP 3")), 0)
+        b = next((i for i, x in enumerate(out) if x.startswith("STEP 4")), 0)
+        script = "set -e\n" + "\n".join(x.strip() for x in out[a + 1:b]) + "\n"
+        p = subprocess.run([BASH, "-c", script], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=300)
+        check("rl14 the printed commit commands, run as they stand in bash, give the release folder a HEAD with the tree of staging HEAD and a clean status",
+              p.returncode == 0 and b > a > 0 and g(r_, "rev-parse", "HEAD^{tree}") == g(s_, "rev-parse", "HEAD^{tree}") and not status(r_),
+              (p.returncode, p.stdout, p.stderr, script))
+        O, T = base / "old/the release", base / "old/the staging"   # a release folder whose launcher was checked out LF
+        init(O)
+        for rel, data in ((".gitattributes", b"* text=auto eol=lf\n"), ("CHANGELOG.md", b"# C\n\n## 2.0.0 - d\n"),
+                          ("payload/.aw/KIT_VERSION", b"2.0.0\n"), ("run.cmd", b"@echo off\n")):
+            put(O, rel, data)
+        commit(O)
+        subprocess.run(["git", "clone", "-q", str(O), str(T)], check=True, capture_output=True, env=env, timeout=120)
+        for rel, data in ((".gitattributes", (KIT / ".gitattributes").read_bytes()), ("CHANGELOG.md", b"# C\n\n## 2.0.1 - d\n"),
+                          ("payload/.aw/KIT_VERSION", b"2.0.1\n")):
+            put(T, rel, data)
+        commit(T)
+        rc, out, bad = run(O, T)
+        a = next((i for i, x in enumerate(out) if x.startswith("STEP 3")), 0)
+        b = next((i for i, x in enumerate(out) if x.startswith("STEP 4")), 0)
+        p = subprocess.run([BASH, "-c", "set -e\n" + "\n".join(x.strip() for x in out[a + 1:b]) + "\n"], capture_output=True, env=env, timeout=300)
+        check("rl15 after the printed commit commands a .cmd the release folder had checked out LF is CRLF on disk, status clean (a new project copies the folder's bytes)",
+              p.returncode == 0 and (O / "run.cmd").read_bytes() == b"@echo off\r\n" and not status(O), (rc, bad, (O / "run.cmd").read_bytes(), p.stderr))
+    else:
+        skip("rl14 the printed commit commands run in bash", "no bash")
+        skip("rl15 the printed commit commands leave CRLF launchers in the release folder", "no bash")
+
+    Z = base / "zip"
+    init(Z)
+    put(Z, ".gitattributes", (KIT / ".gitattributes").read_bytes())
+    names = sorted(f.name for f in KIT.glob("*.cmd"))
+    for n in names:
+        put(Z, n, (KIT / n).read_bytes())
+    commit(Z)
+    bare = {}
+    for auto in ("false", "true"):
+        with zipfile.ZipFile(io.BytesIO(g(Z, "-c", f"core.autocrlf={auto}", "archive", "--format=zip", "HEAD"))) as z:
+            bare.update({f"{n}[autocrlf={auto}]": len(re.findall(rb"(?<!\r)\n", z.read(n))) for n in names})
+    check("crlf1 `git archive` of a repository with the kit's .gitattributes holds every kit .cmd with CRLF only, core.autocrlf false or true (AUD-201)",
+          len(names) >= 5 and not any(bare.values()), bare)
+
+
 def section_flow(work):
     """M-23 (2.9.7): tools/flow.py stats prints measured flow numbers from the registers, MISSING when a source is absent (f1-f5)."""
     FLW, py = KIT / "payload/tools/flow.py", sys.executable
@@ -3527,8 +3936,8 @@ def section_engine(work):
     check("e5 strategist prompt (S-37, D-39): setup_project.py START_PLAN_PROMPT_TEXT is one literal and names no `claude-fable-5-2`",
           len(sp) == 1 and "claude-fable-5-2" not in sp[0], [x[:200] for x in sp])
     lt = [(KIT / f).read_bytes() for f in ("start_plan.cmd", "start_architect.cmd", "start_worker.cmd")]
-    check("e6 launchers (S-62, AUD-81): none of start_plan.cmd, start_architect.cmd, start_worker.cmd contains `MSYS`, all LF",
-          all(b"MSYS" not in t and b"\r" not in t for t in lt), [t[:120] for t in lt])
+    check("e6 launchers (S-62, AUD-81): none of start_plan.cmd, start_architect.cmd, start_worker.cmd contains `MSYS` or mixes LF with CRLF (CRLF itself: crlf1)",
+          all(b"MSYS" not in t and t.count(b"\r") == t.count(b"\r\n") and t.count(b"\r\n") in (0, t.count(b"\n")) for t in lt), [t[:120] for t in lt])
 
 
 def main() -> int:
@@ -3582,6 +3991,17 @@ def main() -> int:
         check("gate.sh wrapper works", rc == 0 and "GATE OK count=3" in out, out)
     else:
         skip("gate.sh wrapper works", "no git-bash found (set AW_BASH)")
+    # S-273 (AUD-211): each wrapper passes a failure on. Own project: a red audit writes into its project, P stays as later checks expect it
+    W = new_project(work, "wrapred", tests=1)
+    (W / "tests/test_a.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_1(self): self.fail('x')\n",
+                                       encoding="utf-8", newline="")
+    for wrapper, mark in (("gate.sh", "GATE FAIL"), ("re_audit.sh", "AUDIT FAIL")):
+        name = f"RED: {wrapper} wrapper passes a failure on (exit code not 0, `{mark}` line)"
+        if BASH:
+            rc, out = sh([BASH, "tools/" + wrapper], cwd=W)
+            check(name, rc != 0 and any(x.startswith(mark) for x in out.splitlines()), f"rc={rc} {out[-250:]}")
+        else:
+            skip(name, "no git-bash found (set AW_BASH)")
     check("raw tail evidence written", (P / ".hermes/plans/gate_output/t.txt").read_text(encoding="utf-8").count("\n") >= 3)
 
     # ---- E1: the gate and checks.d never inherit a host PYTHONPATH
@@ -4896,6 +5316,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_shape(work)
     section_upgrade(work)
     section_learn(work)
+    section_release(work)
     section_flow(work)
     section_forecast(work)
     section_lint_git(work)
@@ -4906,6 +5327,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_roles(work)
     section_install(work)
     section_dsh(work)
+    section_stuck(work)
     section_portable(work)
 
     # flow.py progress (2.9.14): percent from flow.py, history under HOME, the project stays untouched

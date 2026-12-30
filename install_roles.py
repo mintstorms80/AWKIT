@@ -12,6 +12,8 @@ Profile names: PROFILE_* keys of tools/kit.env (the current folder's, else the k
 folder in DSH (Plugins > Add plugin). The DSH folder and its settings are never written. Child models come from
 DSH_MODEL_CARDS, DSH_MODEL_WORKER, DSH_MODEL_HELPER=<provider>/<model> in tools/kit.env; without one the child uses
 the model of the session that starts it. EFFORT_DEFAULT (card engineer) and EFFORT_WORKER go with such a model.
+The bundle also holds roles/aw-card-guard.mjs, mounted in the card engineer's preset only, and roles/stuck.py, which the
+conductor's preset names (roles/README.md).
 """
 from __future__ import annotations
 import argparse
@@ -33,6 +35,9 @@ ROLES = {   # role: (kit.env key of its Hermes profile, default profile = what t
     "conductor": ("PROFILE_CONDUCTOR", "aw-conductor", "Strategist that starts the other roles in one session and runs the loop."),
 }
 MANIFEST = ".aw-roles.json"
+GUARD = "aw-card-guard.mjs"                         # DSH plugin of the card engineer
+STUCK = "stuck.py"                                  # which DSH child is silent: the conductor runs it
+EXTRA = {"card-guard": (GUARD, "card-engineer", "GUARD"), "stuck-tool": (STUCK, "conductor", "STUCK")}   # more files of the DSH bundle folder
 
 # ---- DeepSeek Harness: agent preset rows, written as JSON (which the YAML loader of DSH reads); JS marks a `!!js` value
 AGENT = "@deepseek-ai/dsh-"
@@ -74,12 +79,15 @@ def child_route(role: str, env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def preset_patch(role: str, text: bytes, env: dict[str, str]) -> bytes:
+def preset_patch(role: str, text: bytes, env: dict[str, str], home: Path) -> bytes:
     order, asks, todo, tools = DSH_ROLES[role]
     host = KIT / "roles/host-dsh.md"
     if not host.is_file():
         die(f"{host} is missing -> the kit copy is incomplete")
     prefix = (text + b"\n" + lf(host.read_bytes())).decode("utf-8")
+    if role == "conductor":     # only here: no other host and no other role has the file
+        prefix += (f'\n- A child that seems stuck: run `python3 -I -B "{Path(os.path.abspath(home / STUCK)).as_posix()}"` first; '
+                   "look into logs or processes only for the child it flags.\n")
     if "{{" in prefix:      # DSH reads {{name}} in a persona as a variable and the preset then fails
         die(f"the {role} text holds '{{{{' -> remove it")
     plugins = [
@@ -109,6 +117,8 @@ def preset_patch(role: str, text: bytes, env: dict[str, str]) -> bytes:
         plugins.append(row("tool-ask-user", "tool-ask-user"))
     if todo:
         plugins.append(row("tool-todo", "tool-todo", {"allowParallelInProgress": True}))
+    if role == "card-engineer":   # no other role: the helper must run what the guard refuses
+        plugins.append({"id": "aw-card-guard", "name": Path(os.path.abspath(home / GUARD)).as_posix()})
     preset = {"id": PREFIX + role, "name": "AW " + role.replace("-", " "), "description": ROLES[role][2], "order": order, "plugins": plugins}
     patch = [{"insert": [row("preset-" + PREFIX + role, "agent-preset", preset)]}]
     body = json.dumps(patch, ensure_ascii=False, indent=1)
@@ -173,7 +183,8 @@ def role_text(role: str) -> bytes:
 
 
 def targets(target: str, home: Path) -> dict[str, tuple[Path, bytes]]:
-    """role -> (file, wanted bytes). Two roles on one file are refused: the second would overwrite the first."""
+    """role -> (file, wanted bytes), for dsh also each EXTRA file before the preset of its role.
+    Two roles on one file are refused: the second would overwrite the first."""
     env = kit_env() if target in ("hermes", "dsh") else {}
     out: dict[str, tuple[Path, bytes]] = {}
     for role, (key, default, description) in ROLES.items():
@@ -182,7 +193,13 @@ def targets(target: str, home: Path) -> dict[str, tuple[Path, bytes]]:
             out[role] = (home / f"agents/aw-{role}.md", head.encode("utf-8") + role_text(role))
             continue
         if target == "dsh":
-            out[role] = (home / f"presets/{role}.patch.yml", preset_patch(role, role_text(role), env))
+            for extra, (name, owner, _) in EXTRA.items():
+                if owner == role:
+                    source = KIT / "roles" / name
+                    if not source.is_file():
+                        die(f"{source} is missing -> the kit copy is incomplete")
+                    out[extra] = (home / name, lf(source.read_bytes()))
+            out[role] = (home / f"presets/{role}.patch.yml", preset_patch(role, role_text(role), env, home))
             continue
         name = env.get(key) or default
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name) or name.lower() == "default":
@@ -269,7 +286,8 @@ def run(target: str, home: Path, only: str | None, apply: bool) -> bool:
     manifest = load_manifest(mpath)
     done = True
     for role, (state, note, path, want) in found.items():
-        if only and role != only:
+        extra = EXTRA.get(role)      # a file that goes and is judged with its role
+        if only and only != (extra[1] if extra else role):
             continue
         no_profile = target == "hermes" and not path.parent.is_dir()
         if apply and state in ("MISSING", "OUTDATED") and not no_profile:
@@ -282,9 +300,9 @@ def run(target: str, home: Path, only: str | None, apply: bool) -> bool:
             write_file(mpath, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
             state = "SAME"
         done = done and state == "SAME"
-        print(f"ROLE {role} {state} {path}" + (f"  ({note})" if note else ""))
+        print((extra[2] if extra else f"ROLE {role}") + f" {state} {path}" + (f"  ({note})" if note else ""))
     if target == "dsh":
-        done = bundle(home, [r for r in found if not only or r == only], apply) and done
+        done = bundle(home, [r for r in ROLES if not only or r == only], apply) and done
     return done
 
 
