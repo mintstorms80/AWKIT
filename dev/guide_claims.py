@@ -112,7 +112,7 @@ w(P / ".gitignore", ".env\nbackups/\nkit_stage/\n")
 rc, out = aw(P, "doctor")
 warns2 = re.findall(r"^DOCTOR WARN (\S+?):", out, re.M)
 claim("1.3 baseline+ratchet WARNs are gone after 1.5-1.6", "baseline" not in warns2 and "ratchet" not in warns2, warns2)
-claim("1.3 with .gitignore (.env, backups/, kit_stage/) the gitignore WARN is gone; only wsl-bash (Windows+WSL) and argv (Windows) may remain", "gitignore" not in warns2 and set(warns2) <= {"wsl-bash", "argv"}, warns2)
+claim("1.3 with .gitignore (.env, backups/, kit_stage/) the gitignore WARN is gone; only wsl-bash (Windows+WSL), argv (Windows) and roles (this machine's installed profiles) may remain", "gitignore" not in warns2 and set(warns2) <= {"wsl-bash", "argv", "roles"}, warns2)
 
 card = ("# T-001 — touch a.py\nStatus: TODO | Lane: ROTE | Depends: - | Module: - | Author decisions needed: none\n\n## GOAL\nx\n\n## OWNS\n- src/a.py\n\n## READ-ONLY\n- docs/\n")
 w(P / ".hermes/plans/cards/T-001.md", card)

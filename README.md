@@ -15,6 +15,13 @@ New to this? Read `docs/START_HERE.md` (one page, English), then `docs/GUIDE.en.
 4. Double-click `START_WORKER.cmd`: it runs the newest open queue with `hermes -p worker` at the effort `EFFORT_WORKER` in `tools/kit.env` gives (ultra; override: `AW_WORKER_EFFORT`, `AW_WORKER_PROFILE`). Or paste the queue START BLOCK into the worker profile (then the profile's own level applies).
 
 ## Quick start (manual)
+The one-click install without the double-click (the same script `new_project.cmd` runs; run it from the project folder that holds `awkit`):
+```
+python3 awkit/setup_project.py              # [project folder] [name] [--en]; defaults: the folder that holds awkit, its folder name
+```
+`OWNER` comes from `git config user.name`, else the system user name.
+
+The steps by hand:
 ```
 python3 init_project.py /path/to/project --name MyProject --lang en --owner "<Owner>"   # never overwrites; collisions -> kit_stage/
 python3 selftest.py            # proves the kit end to end (green + red paths), plus kit-lint on the payload
@@ -31,6 +38,19 @@ python3 -I -B tools/aw.py doctor          # read-only health: python, PY, TEST_C
 #   and validates them: python3 -I -B tools/aw.py card-lint T-001 ; python3 -I -B tools/aw.py queue-check .hermes/plans/cards/QUEUE_<date>.md
 ```
 Read `.hermes/plans/PLAYBOOK.md` first (roles, decision rights, file ownership, lifecycle, failure ladder, anti-patterns).
+
+## Role texts for Hermes, Claude Code and DeepSeek Harness
+```
+python3 install_roles.py --target hermes          # plan only: writes nothing; one line per role (MISSING, SAME, OUTDATED, CHANGED)
+python3 install_roles.py --target hermes --apply  # writes MISSING and OUTDATED (with a backup), never a CHANGED file
+python3 install_roles.py --target claude --apply  # <home>/agents/aw-<role>.md (name and description front matter)
+python3 install_roles.py --target dsh --apply     # DeepSeek Harness: a plugin bundle in <home>/.aw-kit/dsh-roles, one preset per role (awkit-*); add it in DSH yourself
+python3 install_roles.py --target print           # the texts, for any other host
+```
+`--home DIR` picks another target folder, `--role NAME` one role, `--check` exits 0 only when every selected role is SAME.
+A Hermes role needs its profile first (`hermes profile create <name>`; the script never creates one). Profile names are the `PROFILE_PLAN`, `PROFILE_CARDS`, `PROFILE_WORKER`, `PROFILE_HELPER`, `PROFILE_CONDUCTOR` keys of `tools/kit.env` (defaults of `install_roles.py` for an empty key: aw-strategist, architect, worker, aw-helper, aw-conductor). For `PROFILE_PLAN` the launcher differs: with the key empty `install_roles.py` installs the strategist text into aw-strategist, but `START_PLAN.cmd` opens architect until you set `PROFILE_PLAN=aw-strategist`. `aw.py doctor` prints one `roles` line (OK or WARN with the exact command).
+For the `dsh` target the children's models are the `DSH_MODEL_CARDS`, `DSH_MODEL_WORKER`, `DSH_MODEL_HELPER` keys (`<provider>/<model>`); see `roles/host-dsh.md`.
+`KIT_HOME` in `tools/kit.env` is written at install with the folder of the kit; an upgrade never changes a line you have.
 
 ## Commands (`tools/aw.py`, exit codes 0 ok / 1 check failed / 2 usage)
 | Command | What it does |
@@ -62,7 +82,9 @@ Read `.hermes/plans/PLAYBOOK.md` first (roles, decision rights, file ownership, 
 - `docs/GUIDE.bg.md`, `docs/GUIDE.en.md`: the owner guide; `init_project.py --lang` installs one as `.hermes/plans/GUIDE.md`.
 - `docs/START_HERE.md`: the one-page version of the guide for the owner (English).
 - `new_project.cmd`, `setup_project.py`, `start_plan.cmd` (`START_PLAN.cmd`: plan and queue-acceptance start, model `MODEL_PLAN` in `tools/kit.env`), `start_architect.cmd`, `start_worker.cmd`, `upgrade_project.py` + `upgrade_kit.cmd` (upgrade an existing install to this kit's version from any version in this repository's git history - the public history starts at `2.8.0`; it reads that history, so the kit folder must be a `git clone`, not a downloaded zip; the first upgrade of a 2.8.4-or-older project: drag the project folder onto `upgrade_kit.cmd` in the kit folder, after that `UPGRADE_KIT.cmd` in the project; `dev/upgrade_matrix.py` proves every version of the history): the one-click install, upgrade and launchers (see One-click start).
-- `profiles/`: thin global Hermes souls, copied into a profile by hand.
+- `roles/`: generic role texts (strategist, card engineer, worker, helper, conductor) and their table, `roles/README.md`.
+- `profiles/`: thin global Hermes souls, byte copies of the card engineer and worker texts in `roles/`, installed by `install_roles.py` (or copied into a profile by hand).
+- `install_roles.py`: installs the role texts for Hermes, Claude Code or DeepSeek Harness, see above.
 - `dev/` (author-side QA, never installed): `guide_claims.py` runs every claim of the owner guides against a fresh install; `card_lint_reference/` is the reference implementation of card-lint rules L01-L46 (`lint_probe.py selftest`; L47, added in 2.7.2, exists only in the engine) and `diff_lint.py` compares it with the engine's `card-lint` (the source of the numbers in `docs/HONEST_LIMITS.md`); `worker_e2e.py` runs the `worker` profile on two cards in a scratch project and re-measures the result with the project's own tools (`run` needs a model, `selfcheck` needs none); `worker_traps.py` does the same with six cards (two controls and four traps: a RED that does not fail, a number that differs, orders hidden in data, a lockfile in OWNS) and, as `control`, runs the traps with the soul and `WORKER.md` stubbed (cards, tools, `PLAYBOOK.md`, `AGENTS.md` and skills untouched) to show what the soul adds. `mutation_probe.py` changes one token of a kit Python file per mutant in a private copy and runs the copy's own `selftest.py` (KILLED = the suite went red, SURVIVED = nothing in it depends on that token); it is the source of the mutation numbers in `docs/HONEST_LIMITS.md`.
 - Hermes skills `/plan-project` and `/plan-synth` live in the Hermes profile, not here. They detect this kit (`.aw/KIT_VERSION`) and plan in KIT MODE: modules, roadmap, cards and queue through `tools/aw.py`; their scaffolders refuse a plan dir that holds `AUDIT_LEDGER.md`.
 
@@ -76,4 +98,3 @@ prints only `file:line` + rule name.
 
 Full list: `docs/HONEST_LIMITS.md`. Card-lint rule set: `docs/CARD_LINT_RULES.md`.
 Changes: `CHANGELOG.md`. Version: `payload/.aw/KIT_VERSION`.
-

@@ -261,7 +261,8 @@ def upgrade(target: Path, apply: bool = False) -> int:
     ke_raw = ke_dst.read_bytes() if ke_dst.is_file() else b""
     ke_txt = ke_raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
     have_keys = {m.group(1) for m in re.finditer(r"^([A-Z_][A-Z0-9_]*)=", ke_txt, re.M)}
-    missing_kv = [(k, blk) for k, blk in env_blocks((PAYLOAD / "tools/kit.env").read_text(encoding="utf-8"), subs) if k not in have_keys]
+    kit_env = ip.with_kit_home((PAYLOAD / "tools/kit.env").read_bytes()).decode("utf-8")   # only an ADDED KIT_HOME line can take it
+    missing_kv = [(k, blk) for k, blk in env_blocks(kit_env, subs) if k not in have_keys]
 
     actions.sort(key=lambda x: (x[1] == ".aw/KIT_VERSION", x[1]))
     for kind, rel, _ in actions:

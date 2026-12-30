@@ -1,16 +1,18 @@
 @echo off
 rem Double-click in the PROJECT folder: starts the Hermes architect profile on this project and gives it its first task.
-rem Profile and model for one run: set AW_ARCH_PROFILE=...  AW_ARCH_MODEL=...  AW_ARCH_PROVIDER=...  (defaults: architect / claude-sonnet-5-6 / anthropic)
+rem Override the model for one run: set AW_ARCH_MODEL=...  AW_ARCH_PROVIDER=...  (defaults: claude-sonnet-5-6 / anthropic)
+rem Profile: tools\kit.env PROFILE_CARDS (default architect; override: set AW_ARCH_PROFILE=...).
 rem Effort: tools\effort.py stage picks the level (ultra for plan and cards, a FAIL, a SPEC card, else medium). Override: set AW_ARCH_EFFORT=ultra (or medium, high)
 rem A project without tools\effort.py keeps the profile's own level.
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist tools\aw.py (echo Run awkit\new_project.cmd first. & pause & exit /b 1)
-if "%AW_ARCH_PROFILE%"=="" set "AW_ARCH_PROFILE=architect"
 if "%AW_ARCH_MODEL%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "MODEL_CARDS=" tools\kit.env') do set "AW_ARCH_MODEL=%%B"
 if "%AW_ARCH_MODEL%"=="" set "AW_ARCH_MODEL=claude-sonnet-5-6"
 if "%AW_ARCH_PROVIDER%"=="" set "AW_ARCH_PROVIDER=anthropic"
+if "%AW_ARCH_PROFILE%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "PROFILE_CARDS=" tools\kit.env') do set "AW_ARCH_PROFILE=%%B"
+if "%AW_ARCH_PROFILE%"=="" set "AW_ARCH_PROFILE=architect"
 where hermes >nul 2>&1 || (echo hermes CLI not found in PATH. & pause & exit /b 1)
 set "PY="
 where python >nul 2>&1 && set "PY=python"

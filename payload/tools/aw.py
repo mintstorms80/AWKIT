@@ -940,6 +940,13 @@ def doctor_checks() -> list:
     add("OK" if not m2 else "WARN", "kit-v2", "all present" if not m2 else "missing: " + ", ".join(m2[:6]) + " -> run init_project.py (v1 install: new files land, nothing is overwritten)")
     kp = AW / "KIT_VERSION"; kv = rtext(kp).strip() if kp.is_file() else ""
     add("OK" if kv else "WARN", "KIT_VERSION", f"{kv}" if kv else "no .aw/KIT_VERSION -> kit v1 install: re-run init_project.py to record the version"); crlf: list = []
+    script = Path(c.get("KIT_HOME") or "") / "install_roles.py"; lvl, det = "WARN", "no KIT_HOME in tools/kit.env -> set it to the kit folder to check the installed roles"
+    if c.get("KIT_HOME"): det = f"`{script.as_posix()}` not found -> point KIT_HOME at a kit that has install_roles.py"
+    if c.get("KIT_HOME") and script.is_file():
+        try: out = subprocess.run([sys.executable, "-I", "-B", str(script), "--doctor"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, env=_clean_env()).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as e: out = f"install_roles.py did not run: {e}"
+        word, _, rest = out.partition(" "); lvl, det = (word, rest) if word in ("OK", "WARN") else ("WARN", out or "install_roles.py --doctor printed nothing")
+    add(lvl, "roles", det)
     for p, rel in files():
         if rel.startswith((".aw/", ".hermes/prompts/", "tools/")) or rel in ("AGENTS.md", ".gitattributes") or (rel.startswith(".hermes/plans/") and rel.endswith(".md")):
             try:

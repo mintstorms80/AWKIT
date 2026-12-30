@@ -20,7 +20,7 @@ After this card `<OBSERVABLE FACT>` holds, proven by `<GATE LINE>`.
 Run from the project root. Any mismatch => STOP (R-1).
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh pre-T-NNN` | `GATE OK count=<N> min=<N>` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh pre-T-NNN` | `GATE OK count=<N> min=<N>` |
 | 2 | `timeout --signal=KILL 120 python3 -I -B tools/aw.py integrity` | `INTEGRITY OK frozen=<N> metrics=<N>` |
 | 3 | `timeout --signal=KILL 30 git status --short` | record as E0 in WORKLOG |
 
@@ -52,8 +52,8 @@ Step 2 must fail for the stated reason; paste the failing line into WORKLOG. (CE
 CHAIN: ran=<N> +<K> -> ran=<N+K> (MEASURED|UNMEASURED)
 | # | Command | Expected |
 |---|---|---|
-| 1 | `timeout --signal=KILL 900 bash tools/gate.sh T-NNN` | `GATE OK count=<N+K> min=<N>` |
-| 2 | `timeout --signal=KILL 120 env OWNS='<GLOBS>' bash tools/re_audit.sh T-NNN` | `AUDIT PASS` |
+| 1 | `timeout --signal=KILL 590 bash tools/gate.sh T-NNN` | `GATE OK count=<N+K> min=<N>` |
+| 2 | `timeout --signal=KILL 590 env OWNS='<GLOBS>' bash tools/re_audit.sh T-NNN` | `AUDIT PASS` |
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit, no baseline or ratchet move

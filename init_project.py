@@ -118,6 +118,11 @@ def check(target: Path) -> int:
     return 0
 
 
+def with_kit_home(data: bytes) -> bytes:
+    """An empty `KIT_HOME=` line gets the folder this kit runs from; a written one stays."""
+    return re.sub(rb"(?m)^KIT_HOME=(?=\r?$)", lambda m: b"KIT_HOME=" + KIT.as_posix().encode("utf-8"), data)
+
+
 def _guide(lang: str) -> Path:
     return KIT / "docs" / f"GUIDE.{lang}.md"
 
@@ -161,6 +166,8 @@ def main() -> int:
             continue
         rel = src.relative_to(PAYLOAD)
         data = render(src.read_bytes(), subs)
+        if rel.as_posix() == "tools/kit.env":
+            data = with_kit_home(data)
         dst = target / rel
         if dst.exists():
             try:

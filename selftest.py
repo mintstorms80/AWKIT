@@ -2044,6 +2044,367 @@ def section_gaps_mod3(work: Path):
         skip("init_project.py exec bits", "Windows has no exec bit: UNMEASURED on Linux and macOS")
 
 
+ROLE_NAMES = ("strategist", "card-engineer", "worker", "helper", "conductor")
+ROLE_MAX = 12000   # bytes per role text
+ROLE_BANNED = (   # a role text ships to strangers: nothing of one owner and nothing that goes stale (names escaped/split: not spelled here)
+    ("personal path", re.compile(r"[A-Za-z]:[\\/]|/[a-z]/Users/|/Users/\w|/home/\w|USERPROFILE|LOCALAPPDATA|~[\\/]\.dsh")),
+    ("owner name", re.compile("\u0418\u0432\u043e|\\bI" "vo\\b|(?i:min" "tstorm|\\bmin" "ts)")),
+    ("e-mail address", re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")),
+    ("model id", re.compile(r"(?i)\b(claude-[a-z0-9]|(opus|sonnet|haiku|fable)[- ]?\d|gpt-?\d|gemini[- ]?\d|deepseek-v\d|qwen-?\d|llama-?\d)")),
+    ("price", re.compile(r"[$\u20ac\u00a3]\s?\d|\d\s?(\$|\u20ac|\u00a3|USD\b|EUR\b|BGN\b|\u043b\u0432)")),
+)
+
+
+def section_roles(work: Path, kit: Path = KIT):
+    """S-233: five generic role texts, nothing of one owner in them, and one source for the two Hermes souls."""
+    print("\n-- roles (S-233: generic role texts; the two Hermes souls are copies)")
+    blobs = {n: (kit / f"roles/{n}.md").read_bytes() if (kit / f"roles/{n}.md").is_file() else b"" for n in ROLE_NAMES}
+    size = [f"{n}.md={len(b)}" for n, b in blobs.items() if not 0 < len(b) <= ROLE_MAX]
+    check("r1 roles/ has strategist, card-engineer, worker, helper and conductor .md, each non-empty and at most 12000 bytes", not size, size)
+    hits = []
+    for n, b in blobs.items():
+        for i, line in enumerate(b.decode("utf-8", "replace").split("\n"), 1):
+            hits += [f"{n}.md:{i} {kind}: {ascii(m.group(0))}" for kind, rx in ROLE_BANNED for m in [rx.search(line)] if m]
+    check("r2 no role text holds a personal path, the owner's name, an e-mail address, a concrete model id or a price", all(blobs.values()) and not hits,
+          hits or "a role file is missing")
+    diff = [s for s, r in (("hermes-architect", "card-engineer"), ("hermes-worker", "worker"))
+            if not blobs[r] or (kit / f"profiles/{s}.SOUL.md").read_bytes() != blobs[r]]
+    check("r3 profiles/hermes-architect.SOUL.md and hermes-worker.SOUL.md are byte copies of roles/card-engineer.md and worker.md", not diff, diff)
+
+
+def section_install(work: Path, kit: Path = KIT):
+    """S-234: install_roles.py for Hermes and Claude Code, and the `roles` line of doctor. Every run is pointed at scratch homes."""
+    print("\n-- install roles (S-234: scratch homes only)")
+    base = work / "roles install"
+    base.mkdir(parents=True)
+    names = ("aw-strategist", "architect", "worker", "aw-helper", "aw-conductor")   # the defaults, in ROLE_NAMES order
+    nowhere = {"HERMES_HOME": str(base / "no-hermes"), "CLAUDE_CONFIG_DIR": str(base / "no-claude"), "DSH_HOME": str(base / "no-dsh")}  # a forgotten --home lands here
+
+    def ir(*a, home=None, k=kit, cwd=base):
+        return sh([sys.executable, "-I", "-B", k / "install_roles.py", *a, *(["--home", home] if home else [])], cwd=cwd, env=nowhere)
+
+    def tree(d):
+        return {p.relative_to(d).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(d.rglob("*")) if p.is_file()} if d.is_dir() else {}
+
+    def hermes_home(name, profiles=names):
+        h = base / name
+        for n in profiles:
+            (h / "profiles" / n).mkdir(parents=True, exist_ok=True)
+        h.mkdir(exist_ok=True)
+        return h
+
+    def states(out):
+        return dict(re.findall(r"^ROLE (\S+) (MISSING|SAME|OUTDATED|CHANGED)\b", out, re.M))
+
+    def soul(h, i):
+        return h / "profiles" / names[i] / "SOUL.md"
+
+    def role_text(k, r):
+        t = (k / f"roles/{r}.md").read_bytes()
+        return (k / "roles/strategist.md").read_bytes() + b"\n" + t if r == "conductor" else t
+
+    H = hermes_home("h1")
+    rc, out = ir("--target", "hermes", home=H)
+    rcc, outc = ir("--target", "hermes", "--check", home=H)
+    check("i1 hermes: without --apply the plan lists five MISSING roles and writes nothing; --check exits 1",
+          rc == 0 and states(out) == dict.fromkeys(ROLE_NAMES, "MISSING") and rcc == 1 and states(outc) == states(out) and tree(H) == {}, (rc, rcc, out, outc))
+    rc, out = ir("--target", "hermes", "--apply", home=H)
+    rcc, outc = ir("--target", "hermes", "--check", home=H)
+    check("i2 hermes: --apply writes each role text to its profile SOUL.md and records it; then --check says five SAME, exit 0",
+          rc == 0 and rcc == 0 and states(outc) == dict.fromkeys(ROLE_NAMES, "SAME") and all(soul(H, i).read_bytes() == role_text(kit, r) for i, r in enumerate(ROLE_NAMES))
+          and (H / "profiles/.aw-roles.json").is_file(), (rc, rcc, out, outc))
+    before = tree(H)
+    rc, out = ir("--target", "hermes", "--apply", home=H)
+    check("i3 hermes: a second --apply writes nothing (bytes and mtimes unchanged)", rc == 0 and tree(H) == before, (rc, out))
+    mine = b"# my own words\n"
+    soul(H, 2).write_bytes(mine)
+    rc, out = ir("--target", "hermes", "--apply", home=H)
+    rcc, _ = ir("--target", "hermes", "--check", home=H)
+    check("i4 hermes: an edited soul is CHANGED, --apply says so, exits 1 and leaves its bytes; --check exits 1",
+          rc == 1 and rcc == 1 and states(out).get("worker") == "CHANGED" and "never touched" in out and soul(H, 2).read_bytes() == mine, (rc, rcc, out))
+    K = base / "newer kit"
+    shutil.copytree(kit / "roles", K / "roles")
+    shutil.copy2(kit / "install_roles.py", K / "install_roles.py")
+    old = soul(H, 3).read_bytes()
+    (K / "roles/helper.md").write_bytes(old + b"\nOne more rule.\n")
+    rc0, out0 = ir("--target", "hermes", home=H, k=K)
+    rc1, out1 = ir("--target", "hermes", "--role", "helper", "--apply", home=H, k=K)
+    baks = list(soul(H, 3).parent.glob("SOUL.md.bak-*"))
+    check("i5 hermes: a newer kit text is OUTDATED in the plan; --apply --role helper replaces it and keeps a backup of the old bytes",
+          states(out0).get("helper") == "OUTDATED" and rc1 == 0 and soul(H, 3).read_bytes() == old + b"\nOne more rule.\n" and len(baks) == 1
+          and baks[0].read_bytes() == old, (rc0, out0, rc1, out1, baks))
+    C = base / "c1"
+    C.mkdir()
+    rc0, out0 = ir("--target", "claude", home=C)
+    planned = tree(C)
+    rc, out = ir("--target", "claude", "--apply", home=C)
+    rcc, outc = ir("--target", "claude", "--check", home=C)
+    bad = []
+    for r in ROLE_NAMES:
+        p = C / f"agents/aw-{r}.md"
+        t = p.read_bytes() if p.is_file() else b""
+        m = re.match(rb"---\nname: aw-" + r.encode() + rb"\ndescription: \"[^\"\n]+\"\n---\n\n", t)
+        if not m or t[m.end():] != role_text(kit, r):
+            bad.append((r, t[:120]))
+    check("i6 claude: plan writes nothing; --apply writes agents/aw-<role>.md with name and description front matter before the role text; --check exit 0",
+          rc0 == 0 and planned == {} and states(out0) == dict.fromkeys(ROLE_NAMES, "MISSING") and rc == 0 and rcc == 0 and not bad, (rc0, rc, rcc, bad, out, outc))
+    S = hermes_home("h2", profiles=names[1:3])
+    stock = "You are the stock persona \u2014 nobody wrote me."
+    (S / "hermes-agent/hermes_cli").mkdir(parents=True)
+    (S / "hermes-agent/hermes_cli/default_soul.py").write_text("DEFAULT_SOUL_MD = (\n    " + ascii(stock) + "\n)\n", encoding="utf-8", newline="")
+    soul(S, 1).write_bytes(stock.encode("utf-8") + b"\r\n")
+    soul(S, 2).write_bytes(stock.encode("utf-8") + b" Mine now.\n")
+    rc0, out0 = ir("--target", "hermes", home=S)
+    rc, out = ir("--target", "hermes", "--apply", home=S)
+    st = states(out)
+    check("i7 hermes: the untouched stock soul counts as MISSING and is replaced with a backup, an edited one is CHANGED, and no profile folder is "
+          "created (the plan names `hermes profile create`)",
+          rc == 1 and states(out0).get("card-engineer") == "MISSING" and st.get("card-engineer") == "SAME" and "(was MISSING, backup SOUL.md.bak-" in out and soul(S, 1).read_bytes() == role_text(kit, "card-engineer") and len(list(soul(S, 1).parent.glob("SOUL.md.bak-*"))) == 1
+          and st.get("worker") == "CHANGED" and soul(S, 2).read_bytes().endswith(b"Mine now.\n") and not (S / "profiles/aw-helper").exists()
+          and "hermes profile create aw-helper" in out, (rc, out))
+    proj = base / "proj"
+    (proj / "tools").mkdir(parents=True)
+    (proj / "tools/kit.env").write_text("PROFILE_HELPER=my-helper\n", encoding="utf-8", newline="")
+    E = hermes_home("h3", profiles=("my-helper",))
+    rc, out = ir("--target", "hermes", "--role", "helper", "--apply", home=E, cwd=proj)
+    (proj / "tools/kit.env").write_text("PROFILE_PLAN=architect\n", encoding="utf-8", newline="")
+    rc2, out2 = ir("--target", "hermes", "--role", "strategist", "--apply", home=hermes_home("h4"), cwd=proj)
+    X = base / "p1"
+    rcp, outp = ir("--target", "print", "--role", "worker", home=X)
+    check("i8 profile names come from the PROFILE_* keys of tools/kit.env; two roles on one file are refused (rc 2, nothing written); "
+          "--target print shows the text and writes nothing",
+          rc == 0 and (E / "profiles/my-helper/SOUL.md").is_file() and rc2 == 2 and tree(base / "h4") == {} and rcp == 0
+          and (kit / "roles/worker.md").read_text(encoding="utf-8").strip() in outp and not X.exists() and not (base / "no-hermes").exists()
+          and not (base / "no-claude").exists(), (rc, out, rc2, out2, rcp, outp[:200]))
+
+    P = new_project(work, "roles_doctor")
+    envf = P / "tools/kit.env"
+    txt = re.sub(r"(?m)^KIT_HOME=.*$", lambda m: f"KIT_HOME={kit.as_posix()}", envf.read_text(encoding="utf-8"))
+    envf.write_text(txt, encoding="utf-8", newline="")
+    D, DC = hermes_home("h5"), base / "c5"
+
+    def doc():
+        rc, out = aw(P, "doctor", env={**os.environ, "HERMES_HOME": str(D / "profiles/worker"), "CLAUDE_CONFIG_DIR": str(DC), "DSH_HOME": str(base / "no-dsh")})
+        return rc, out, next((l for l in out.splitlines() if re.match(r"DOCTOR \w+ roles:", l)), "")
+
+    rc, out, line = doc()
+    want = f'python3 "{(kit / "install_roles.py").as_posix()}" --target hermes --apply'
+    check("d1 doctor: roles not installed -> WARN naming the five missing roles and the exact install command, never FAIL (HERMES_HOME of a profile resolves to its root)",
+          rc == 0 and line.startswith("DOCTOR WARN roles: hermes:") and all(r in line for r in ROLE_NAMES) and want in line, (rc, line or out))
+    ir("--target", "hermes", "--apply", home=D)
+    rc, out, line = doc()
+    check("d2 doctor: after --apply -> OK roles", rc == 0 and line.startswith("DOCTOR OK roles: hermes:"), (rc, line or out))
+    envf.write_text(re.sub(r"(?m)^KIT_HOME=.*$", "KIT_HOME=" + (base / "gone").as_posix(), txt), encoding="utf-8", newline="")
+    rc, out, line = doc()
+    envf.write_text(re.sub(r"(?m)^KIT_HOME=.*\n", "", txt), encoding="utf-8", newline="")
+    rc2, out2, line2 = doc()
+    check("d3 doctor: a KIT_HOME with no kit, or no KIT_HOME -> WARN roles with that reason, never FAIL",
+          rc == 0 and rc2 == 0 and line.startswith("DOCTOR WARN roles:") and "gone" in line and line2.startswith("DOCTOR WARN roles:") and "KIT_HOME" in line2,
+          (rc, line, rc2, line2))
+
+
+def section_dsh(work: Path, kit: Path = KIT):
+    """S-235: install_roles.py --target dsh writes a bundle of agent presets. Scratch homes only; the DSH folder is never written."""
+    print("\n-- DSH presets (S-235: scratch bundle folders only)")
+    base = work / "dsh presets"
+    user, dshome = base / "user", base / "user/.dsh"
+    dshome.mkdir(parents=True)
+    (dshome / "cordis.patch.yml").write_bytes(b"# the user's own\n")
+    env = {"HOME": str(user), "USERPROFILE": str(user), "DSH_HOME": str(dshome),
+           "HERMES_HOME": str(base / "no-hermes"), "CLAUDE_CONFIG_DIR": str(base / "no-claude")}
+
+    def ir(*a, home=None, k=kit, cwd=base):
+        return sh([sys.executable, "-I", "-B", k / "install_roles.py", *a, *(["--home", home] if home else [])], cwd=cwd, env=env)
+
+    def tree(d):
+        return {p.relative_to(d).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(d.rglob("*")) if p.is_file()} if d.is_dir() else {}
+
+    def states(out):
+        return dict(re.findall(r"^ROLE (\S+) (MISSING|SAME|OUTDATED|CHANGED)\b", out, re.M))
+
+    def load(p):
+        try:    # the patch is JSON plus `!!js` tags; DSH reads it as YAML 1.2
+            return json.loads(p.read_text(encoding="utf-8").replace("!!js ", ""))
+        except (OSError, ValueError):
+            return None
+
+    def entry_problem(rows):   # the rule of DSH's preset registry: a list of rows, each with a name; a group holds a list
+        if not isinstance(rows, list):
+            return "not a list"
+        for r in rows:
+            if not (isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"]):
+                return f"row without a name: {r!r}"[:120]
+            if r.get("group") is True and entry_problem(r.get("config")):
+                return f"group {r['name']}: {entry_problem(r.get('config'))}"
+        return None
+
+    def preset(home, role):
+        doc = load(home / f"presets/{role}.patch.yml")
+        try:
+            (row,), = [p["insert"] for p in doc]
+            assert row["name"] == "@deepseek-ai/dsh-agent-preset" and row["id"] == "preset-awkit-" + role
+            c = row["config"]
+            assert c["id"] == "awkit-" + role and c["name"] and c["description"] and isinstance(c["order"], int)
+            return c
+        except (AssertionError, KeyError, TypeError, ValueError):
+            return None
+
+    def plugins(c):
+        return {r["id"]: r for r in c["plugins"]}
+
+    def agents(c):
+        return {r["config"]["toolName"]: r["config"] for r in c["plugins"] if r["name"].endswith("/dsh-tool-subagent")}
+
+    def listed(home):
+        d = load(home / "package.json") or {}
+        return d.get("dsh", {}).get("bundle", {}).get("patch")
+
+    every = [f"./presets/{r}.patch.yml" for r in ROLE_NAMES]
+    H = base / "bundle"
+    rc, out = ir("--target", "dsh", home=H)
+    rcc, outc = ir("--target", "dsh", "--check", home=H)
+    check("s1 dsh: without --apply the plan lists five MISSING roles and the bundle manifest and writes nothing; --check exits 1",
+          rc == 0 and states(out) == dict.fromkeys(ROLE_NAMES, "MISSING") and "BUNDLE MISSING" in out and rcc == 1 and not H.exists(), (rc, rcc, out, outc))
+    rc, out = ir("--target", "dsh", "--apply", home=H)
+    rcc, outc = ir("--target", "dsh", "--check", home=H)
+    got = {r: preset(H, r) for r in ROLE_NAMES}
+    bad = [r for r, c in got.items() if not c or entry_problem(c["plugins"]) or len(plugins(c)) != len(c["plugins"])]
+    check("s2 dsh: --apply writes one preset patch per role that passes the preset loader rules, and a package.json listing exactly those five; --check exits 0",
+          rc == 0 and rcc == 0 and states(outc) == dict.fromkeys(ROLE_NAMES, "SAME") and not bad and listed(H) == every, (rc, rcc, bad, listed(H), out, outc))
+    if not bad:
+        host = (kit / "roles/host-dsh.md").read_bytes()
+        texts = {r: (kit / f"roles/{r}.md").read_bytes() for r in ROLE_NAMES}
+        texts["conductor"] = texts["strategist"] + b"\n" + texts["conductor"]
+        wrong = [r for r, c in got.items() if plugins(c)["persona"]["config"]["prefix"].encode("utf-8") != (texts[r] + b"\n" + host).replace(b"\r\n", b"\n")
+                 or plugins(c)["tool-fs-search"].get("config") != {"sampleOverCapGlobResults": False}]
+        wrong += [k for k, rx in ROLE_BANNED if rx.search(host.decode("utf-8"))]
+        check("s3 dsh: each persona is the role text plus the DSH host note (nothing of one owner in it), and tool-fs-search carries the setting DSH requires", not wrong, wrong)
+        tools = {r: agents(c) for r, c in got.items()}
+        ids = {c["id"] for c in got.values()}
+        check("s4 dsh: the conductor starts card_engineer, worker and helper on installed presets; the card engineer's helper reaches depth 2; "
+              "worker and helper delegate nothing; no child model is set without a DSH_MODEL_* key",
+              set(tools["conductor"]) == {"subagent", "card_engineer", "worker", "helper"} and set(tools["card-engineer"]) == {"helper"}
+              and tools["card-engineer"]["helper"]["maxDepth"] == 2 and not tools["worker"] and not tools["helper"]
+              and all(c["agentPreset"] in ids for t in tools.values() for n, c in t.items() if n != "subagent")
+              and not any("agentOptions" in c for t in tools.values() for c in t.values()), tools)
+    before = tree(H)
+    rc, out = ir("--target", "dsh", "--apply", home=H)
+    check("s5 dsh: a second --apply writes nothing", rc == 0 and tree(H) == before, (rc, out))
+    mine = b"# my preset\n"
+    (H / "presets/worker.patch.yml").write_bytes(mine)
+    K = base / "newer kit"
+    shutil.copytree(kit / "roles", K / "roles")
+    shutil.copy2(kit / "install_roles.py", K / "install_roles.py")
+    (K / "roles/helper.md").write_bytes((kit / "roles/helper.md").read_bytes() + b"\nOne more rule.\n")
+    rc0, out0 = ir("--target", "dsh", home=H, k=K)
+    rc, out = ir("--target", "dsh", "--apply", home=H, k=K)
+    check("s6 dsh: an edited preset is CHANGED and keeps its bytes (exit 1); a newer kit text is OUTDATED and is replaced with a backup",
+          states(out0).get("helper") == "OUTDATED" and states(out0).get("worker") == "CHANGED" and rc == 1 and states(out).get("helper") == "SAME"
+          and (H / "presets/worker.patch.yml").read_bytes() == mine and "One more rule." in (H / "presets/helper.patch.yml").read_text(encoding="utf-8")
+          and len(list((H / "presets").glob("helper.patch.yml.bak-*"))) == 1, (rc0, out0, rc, out))
+    O = base / "one"
+    rc, out = ir("--target", "dsh", "--role", "helper", "--apply", home=O)
+    own = b'{"name": "mine"}\n'
+    only = listed(O)
+    (O / "package.json").write_bytes(own)
+    rc2, out2 = ir("--target", "dsh", "--apply", home=O)
+    check("s7 dsh: --role writes one preset and the manifest lists only it; a package.json of your own is never touched (exit 1)",
+          rc == 0 and only == ["./presets/helper.patch.yml"] and rc2 == 1 and "BUNDLE CHANGED" in out2 and (O / "package.json").read_bytes() == own,
+          (rc, only, rc2, out2))
+    proj = base / "proj"
+    (proj / "tools").mkdir(parents=True)
+    kenv = proj / "tools/kit.env"
+    kenv.write_text("DSH_MODEL_CARDS=prov-a/model-a\nDSH_MODEL_WORKER=prov-b/vendor/model-b\nEFFORT_DEFAULT=medium\nEFFORT_WORKER=auto\n",
+                    encoding="utf-8", newline="")
+    M, N = base / "models", base / "refused"
+    rc, out = ir("--target", "dsh", "--apply", home=M, cwd=proj)
+    c, e = preset(M, "conductor"), preset(M, "card-engineer")
+    opts = {n: t.get("agentOptions") for n, t in (agents(c) if c else {}).items()}
+    kenv.write_text("DSH_MODEL_WORKER=just-a-model\n", encoding="utf-8", newline="")
+    rc2, out2 = ir("--target", "dsh", "--apply", home=N, cwd=proj)
+    check("s8 dsh: DSH_MODEL_<tier>=<provider>/<model> and the EFFORT_* level go to the child tools; a value without a provider is refused and nothing written",
+          rc == 0 and opts == {"subagent": None, "card_engineer": {"provider": "prov-a", "model": "model-a", "reasoningEffort": "medium"},
+                               "worker": {"provider": "prov-b", "model": "vendor/model-b"}, "helper": None} and e is not None
+          and rc2 == 2 and "DSH_MODEL_WORKER" in out2 and not N.exists(), (rc, opts, rc2, out2))
+    rc, out = ir("--doctor")
+    rca, outa = ir("--target", "dsh", "--apply")
+    rc2, out2 = ir("--doctor")
+    check("s9 dsh: where DSH is the only host, --doctor warns with the command, --apply without --home writes ~/.aw-kit/dsh-roles, --doctor then "
+          "says OK without claiming DSH loaded it; the DSH folder is never written",
+          rc == 0 and out.startswith("WARN dsh: missing ") and "--target dsh --apply" in out and rca == 0 and listed(user / ".aw-kit/dsh-roles") == every
+          and rc2 == 0 and out2.startswith("OK dsh:") and "not checked" in out2 and sorted(tree(dshome)) == ["cordis.patch.yml"], (out, rca, outa, out2))
+
+
+# ---- S-236: the kit holds nothing of one owner; the kit folder comes from where the kit really is
+# Personal paths and names, escaped or split so that this file does not match itself. `x` and `__foreign__` are the placeholder users of fixtures.
+PERSONAL = re.compile("mint" r"s_v|mint" r"storms|(?<![\u0400-\u04ff])\u0418\u0432\u043e(?![\u0400-\u04ff])|\bIv[o]\b"
+                      r"|Users(?:/|\\{1,2})(?!(?:x|__foreign__)\b)[A-Za-z0-9._-]+")
+PERSONAL_ALLOWED = ("CHANGELOG.md",)   # release history; nothing else may name a real person or home folder
+NEW_ENV_KEYS = ("PROFILE_CARDS", "PROFILE_WORKER", "PROFILE_HELPER", "PROFILE_CONDUCTOR", "DSH_MODEL_CARDS", "DSH_MODEL_WORKER", "DSH_MODEL_HELPER")
+
+
+def section_portable(work: Path, kit: Path = KIT):
+    hits = []
+    for f in sorted(kit.rglob("*")):
+        rel = f.relative_to(kit)
+        if not f.is_file() or {".git", "__pycache__"} & set(rel.parts) or f.name == "desktop.ini" or rel.as_posix() in PERSONAL_ALLOWED:
+            continue
+        b = f.read_bytes()
+        if b"\0" in b:
+            continue
+        hits += [f"{rel.as_posix()}:{n}" for n, ln in enumerate(b.decode("utf-8", errors="replace").splitlines(), 1) if PERSONAL.search(ln)]
+    check("o1 no file of the kit holds a personal path or name (allowed list: CHANGELOG.md history; placeholder users x and __foreign__)", not hits, hits)
+
+    env_txt = (kit / "payload/tools/kit.env").read_text(encoding="utf-8")
+    check("o2 payload kit.env: KIT_HOME and the PROFILE_CARDS/WORKER/HELPER/CONDUCTOR and DSH_MODEL_CARDS/WORKER/HELPER keys are there and empty",
+          all(re.search(rf"(?m)^{k}=$", env_txt) for k in ("KIT_HOME", *NEW_ENV_KEYS)), [ln for ln in env_txt.splitlines() if "=" in ln and ln[:1] != "#"])
+
+    work.mkdir(parents=True, exist_ok=True)
+    gcfg = work / "portable_gitconfig"
+    gcfg.write_text("[user]\n\tname = Test\n\temail = t@e.invalid\n", encoding="utf-8", newline="\n")
+    genv = {"GIT_CONFIG_GLOBAL": str(gcfg), "GIT_CONFIG_NOSYSTEM": "1"}
+    kit2 = work / "moved kit"   # a copy at another place, with a space in the path
+    shutil.copytree(kit, kit2, ignore=shutil.ignore_patterns(".git", "__pycache__", "desktop.ini"))
+    proj = work / "portable_project"
+    proj.mkdir()
+    rc, out = sh([sys.executable, "-B", kit2 / "setup_project.py", proj, "portable"], cwd=proj, env=genv)
+    ke = proj / "tools/kit.env"
+    lines = ke.read_text(encoding="utf-8").splitlines() if ke.is_file() else []
+    check("o3 setup_project.py writes KIT_HOME = the folder of the kit it runs from",
+          f"KIT_HOME={kit2.resolve().as_posix()}" in lines, (rc, [ln for ln in lines if ln.startswith("KIT_HOME")], out[-200:]))
+
+    def project(name, edit):
+        d = work / name
+        subprocess.run([sys.executable, "-I", "-B", str(kit / "init_project.py"), str(d), "--name", name], check=True, capture_output=True)
+        f = d / "tools/kit.env"
+        f.write_bytes(edit(f.read_bytes()))
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+            sh(["git", "-C", d, *args], env=genv)
+        rc_, out_ = sh([sys.executable, "-I", "-B", kit / "upgrade_project.py", d, "--apply"], env=genv)
+        return f.read_bytes(), rc_, out_
+
+    own = b"KIT_HOME=D:/my old kit\r\n"
+    after, rc, out = project("portable_keep", lambda b: re.sub(rb"(?m)^KIT_HOME=.*\n", lambda m: own, b))
+    check("o4 upgrade keeps an existing KIT_HOME line byte for byte", rc == 0 and after.count(own) == 1 and after.count(b"KIT_HOME=") == 1,
+          (rc, [ln for ln in after.split(b"\n") if ln.startswith(b"KIT_HOME")], out[-200:]))
+    after, rc, out = project("portable_add", lambda b: re.sub(rb"(?m)^(KIT_HOME|PROFILE_CARDS)=.*\n", b"", b))
+    check("o5 upgrade adds a missing KIT_HOME with the kit's folder and a missing PROFILE_CARDS empty",
+          rc == 0 and f"\nKIT_HOME={kit.resolve().as_posix()}\n".encode() in after.replace(b"\r\n", b"\n") and b"\nPROFILE_CARDS=\n" in after.replace(b"\r\n", b"\n"),
+          (rc, after[-300:], out[-200:]))
+    tpl = (kit / "payload/.hermes/plans/TASK_CARD.template.md").read_text(encoding="utf-8")
+    rows = [(int(s), cmd) for s, cmd in re.findall(r"(?m)^\| \d+ \| .*?`timeout --signal=KILL (\d+) ([^`]+)`", tpl)]
+    bad = [r for r in rows if r[0] > 590 or (r[0] < 300 and re.search(r"(gate|re_audit)\.sh", r[1]))]
+    check("o9 the gate and re-audit rows of TASK_CARD.template.md pass card-lint L59 (at most 590 s, gate/re_audit at least 300 s)", len(rows) >= 5 and not bad, (len(rows), bad))
+    if os.name != "nt":
+        skip("o6 upgrade_kit.cmd with no kit folder known", "cmd.exe exists only on Windows")
+        return
+    (proj / "tools/kit.env").write_text("KIT_HOME=\n", encoding="utf-8", newline="\n")
+    r = subprocess.run(["cmd", "/c", str(proj / "UPGRADE_KIT.cmd")], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env={k: v for k, v in os.environ.items() if k != "AW_KIT_HOME"}, timeout=60)
+    check("o6 UPGRADE_KIT.cmd with an empty KIT_HOME and no AW_KIT_HOME says what to set and exits 1, with no owner path as a fallback",
+          r.returncode == 1 and "set KIT_HOME" in r.stdout and "KIT-UPGRADE" not in r.stdout, (r.returncode, r.stdout[-300:], r.stderr[-200:]))
+
+
 def section_shape(work):
     """Reply shape (2.9.0): critical questions and a skipped list; the one-question rule is gone from every prompt copy."""
     arch = (KIT / "payload/.hermes/prompts/ARCHITECT.md").read_text(encoding="utf-8")
@@ -2142,7 +2503,7 @@ def section_upgrade(work):
     rc_chk0, out_chk0 = sh([py, "-I", "-B", INIT, "--check", str(P1)])
     chk0_lines = [x.strip() for x in out_chk0.strip().splitlines() if not x.startswith("FIX:")]
     check("u15 init_project.py --check prints ENV missing_keys=<n> and LAUNCHER missing=<n> right before the unchanged last KIT-CHECK line",
-          rc_chk0 == 1 and len(chk0_lines) >= 3 and chk0_lines[-3].startswith("ENV missing_keys=%d" % (10 if OLDV == "2.6.4" else 7))
+          rc_chk0 == 1 and len(chk0_lines) >= 3 and chk0_lines[-3].startswith("ENV missing_keys=%d" % (17 if OLDV == "2.6.4" else 14))
           and chk0_lines[-2].startswith("LAUNCHER missing=3") and chk0_lines[-1].startswith("KIT-CHECK engine_same="), chk0_lines[-4:])
 
     # Apply upgrade on P1
@@ -2246,12 +2607,17 @@ def section_upgrade(work):
 
     PV = next((v for v in reversed(prevs) if core_differs(v)), None)
     if PV is None:
-        for nm in ("c1", "c2", "c3", "c4", "c5", "c6"):
+        for nm in ("c1", "c2", "c3", "c4", "c5", "c6", "c8"):
             check(f"{nm} baseline carry (S-172)", False, "no older version differs from the current payload in a frozen-core file the upgrade REPLACEs")
     else:
 
-        def carry_proj(name, tamper=False, baseline=True, rel_t=None):
+        def carry_proj(name, tamper=False, baseline=True, rel_t=None, add_keys=True):
             p = make_old(PV, name)
+            if add_keys:   # S-236: a key the upgrade would append changes tools/kit.env, which is not a carry (case c8); c1..c6 judge the carry alone
+                ke = p / "tools/kit.env"
+                have = set(re.findall(r"(?m)^([A-Z_][A-Z0-9_]*)=", ke.read_text(encoding="utf-8")))
+                want = re.findall(r"(?m)^([A-Z_][A-Z0-9_]*)=", (KIT / "payload/tools/kit.env").read_text(encoding="utf-8"))
+                ke.write_bytes(ke.read_bytes() + "".join(f"{k}=\n" for k in want if k not in have).encode("utf-8"))
             if baseline:
                 rcb, ob = aw(p, "integrity", "--write-baseline", "--i-am-architect")
                 if tamper:
@@ -2293,6 +2659,12 @@ def section_upgrade(work):
         rc_n, out_n = sh([py, "-I", "-B", UPG, str(P_n), "--apply"])
         check("c4 (S-172) a project without .aw/baseline.json gets none and prints carried=0",
               not had_bl and rc_n == 0 and not (P_n / ".aw/baseline.json").exists() and "BASELINE-CARRY carried=0 skipped=0" in out_n, (had_bl, out_n[-300:]))
+        P_k = carry_proj("u_carry_keys", add_keys=False)
+        rc_k, out_k = sh([py, "-I", "-B", UPG, str(P_k), "--apply"])
+        rik, oik = aw(P_k, "integrity")
+        check("c8 (S-236) an upgrade that appends new keys to tools/kit.env keeps --write-baseline in NEXT, and integrity names tools/kit.env as changed until then",
+              rc_k == 0 and "KEY PROFILE_CARDS" in out_k and re.search(r"^NEXT: .*--write-baseline", out_k, re.M) is not None
+              and rik != 0 and "FROZEN-CHANGED tools/kit.env" in oik, (out_k[-300:], oik[-200:]))
         nx_c = [ln for ln in out_c1.splitlines() if ln.startswith("NEXT:")]
         nx_t = [ln for ln in out_t.splitlines() if ln.startswith("NEXT:")]
         # c6: an ADDed tools/* file is new to the frozen core, so NEXT must still ask for the re-baseline
@@ -3139,6 +3511,13 @@ def main() -> int:
     if "--lint-only" in sys.argv:
         section_lint(work)
         return finish(t0, scratch)
+    # S-244: doctor and install_roles.py look for installed roles under the home folder; no child process may see the runner's own
+    gitcfg = Path(os.environ.get("GIT_CONFIG_GLOBAL") or Path.home() / ".gitconfig")
+    if gitcfg.is_file():
+        os.environ["GIT_CONFIG_GLOBAL"] = str(gitcfg)   # git keeps the configuration it had
+    home = work / "empty home"
+    home.mkdir(exist_ok=True)
+    os.environ.update(HOME=str(home), USERPROFILE=str(home))
     P = new_project(work, "proj")
     assert P.name == "proj"  # v2: every later section reuses P, so it must not be rebound
     check("init installs", (P / "tools/aw.py").is_file() and (P / ".aw/KIT_VERSION").is_file())
@@ -4450,6 +4829,13 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
               and " chat --reasoning ultra --in " in a2 and a2.endswith('Session effort: ultra."') and " chat --reasoning high --in " in a3
               and "--reasoning" not in a4 and "Session effort" not in a4 and a4.endswith('do what it says."') and a1.startswith("-p architect -m claude-sonnet-5-6 --provider anthropic chat"), (a1, a2, a3, a4))
         put_l = lambda rel, text, mode="w": open(LP2 / rel, mode, encoding="utf-8", newline="").write(text)
+        kenv1 = (LP2 / "tools/kit.env").read_text(encoding="utf-8")
+        put_l("tools/kit.env", re.sub(r"(?m)^PROFILE_CARDS=.*$", "PROFILE_CARDS=my-cards", kenv1))
+        a5 = launch("START_ARCHITECT.cmd")[0]
+        a6 = launch("START_ARCHITECT.cmd", {"AW_ARCH_PROFILE": "env-cards"})[0]
+        put_l("tools/kit.env", kenv1)
+        check("o7 START_ARCHITECT.cmd takes its profile from tools/kit.env PROFILE_CARDS; AW_ARCH_PROFILE wins over it",
+              (a5 or "").startswith("-p my-cards -m ") and (a6 or "").startswith("-p env-cards -m "), (a5, a6))
         put_l(".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
         put_l(".hermes/plans/cards/QUEUE_2026-11-08.md", "# QUEUE 2026-11-08 - launch\nChain: base=3 | T-050:+0 | final=3\n\n## START BLOCK (paste once)\n```\n" + qblock + "\n```\nReturn line.\n")
         w1 = launch("START_WORKER.cmd")
@@ -4457,6 +4843,11 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
         put_l("tools/kit.env", kenv2.replace("EFFORT_WORKER=ultra", "EFFORT_WORKER=auto"))
         w2 = launch("START_WORKER.cmd")[0]
         w3 = launch("START_WORKER.cmd", {"AW_WORKER_EFFORT": "high", "AW_WORKER_PROFILE": "other-worker"})[0]
+        kenv3 = (LP2 / "tools/kit.env").read_text(encoding="utf-8")
+        put_l("tools/kit.env", re.sub(r"(?m)^PROFILE_WORKER=.*$", "PROFILE_WORKER=my-worker", kenv3))
+        w4 = launch("START_WORKER.cmd")[0]
+        put_l("tools/kit.env", kenv3)
+        check("o8 START_WORKER.cmd takes its profile from tools/kit.env PROFILE_WORKER", (w4 or "").startswith("-p my-worker chat"), w4)
         put_l(".hermes/plans/WORKLOG.md", "\n## T-050 | 2026-11-08T10:00:00+0200 | PASS | probe\nfiles: none\n", "a")
         w4 = launch("START_WORKER.cmd")
         check("START_WORKER.cmd (real cmd.exe, fake hermes.cmd): `-p worker chat --reasoning ultra` and the query file is exactly the START BLOCK; EFFORT_WORKER=auto = medium; env overrides win; no open queue = no hermes call and the reason on screen; the temp file is deleted after the run (hermes called with `call`, so control comes back even when it is a .cmd)",
@@ -4482,6 +4873,10 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_audit_rerun(work)
     section_engine(work)
     section_lint(work)
+    section_roles(work)
+    section_install(work)
+    section_dsh(work)
+    section_portable(work)
 
     # flow.py progress (2.9.14): percent from flow.py, history under HOME, the project stays untouched
     with tempfile.TemporaryDirectory() as td:

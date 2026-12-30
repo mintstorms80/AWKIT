@@ -15,7 +15,7 @@ set "KH=%AW_KIT_HOME%"
 if "%KH%"=="" if exist "%~dp0upgrade_project.py" set "KH=%~dp0."
 if "%KH%"=="" for /f "tokens=1,* delims==" %%A in ('findstr /b "KIT_HOME=" "%P%\tools\kit.env"') do set "KH=%%B"
 if "%KH%"=="" (
-    echo No kit folder: set KIT_HOME=^<kit folder^> in tools\kit.env, or drag this project folder onto upgrade_kit.cmd in the kit folder.
+    echo No kit folder known: set KIT_HOME in "%P%\tools\kit.env" to the kit folder, or set AW_KIT_HOME.
     pause
     exit /b 1
 )
