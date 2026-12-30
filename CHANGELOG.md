@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2.9.14 - 2026-12-23 (Author 2026-12-23: 1a, 2a)
+- `payload/tools/flow.py`, `selftest.py`: `flow.py progress` - how much of the plan is done, hours per step and hours left (hours from DSH session logs, history in `~/.dsh/aw-kit/`, the project is only read); selftest 508 -> 511. A subcommand, not a new file: a new `tools/*` file leaves `integrity` FAIL after upgrade while NEXT says no re-baseline (open).
+- `upgrade_project.py`, `selftest.py`: an upgrade that ADDs a file under `tools/`, `.hermes/prompts/` or `.aw/checks.d/` now keeps `--write-baseline` in its NEXT line (before, `integrity` failed with no hint); closes the open note above; selftest 511 -> 512.
+
 ## 2.9.13 - 2026-12-21 (Author: Q-205 a, D-153; S-200, AUD-191)
 - `payload/tools/aw.py`, `selftest.py` (S-200; AUD-191): `queue-check` now counts a `Depends:` as satisfied when the last WORKLOG heading `## <id> | ... | <status>` of that id is PASS or ACCEPTED, also for ids outside the queue Chain (selftest 503 -> 508).
 

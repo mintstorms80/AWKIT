@@ -2277,6 +2277,13 @@ def section_upgrade(work):
               not had_bl and rc_n == 0 and not (P_n / ".aw/baseline.json").exists() and "BASELINE-CARRY carried=0 skipped=0" in out_n, (had_bl, out_n[-300:]))
         nx_c = [ln for ln in out_c1.splitlines() if ln.startswith("NEXT:")]
         nx_t = [ln for ln in out_t.splitlines() if ln.startswith("NEXT:")]
+        # c6: an ADDed tools/* file is new to the frozen core, so NEXT must still ask for the re-baseline
+        P_a = carry_proj("u_carry_add", baseline=False)
+        (P_a / "tools/review_pack.py").unlink()
+        aw(P_a, "integrity", "--write-baseline", "--i-am-architect")
+        rc_a, out_a = sh([py, "-I", "-B", UPG, str(P_a), "--apply"])
+        check("c6 --apply that ADDs a tools/* file keeps --write-baseline in the NEXT line",
+              rc_a == 0 and "ADD tools/review_pack.py" in out_a and re.search(r"^NEXT: .*--write-baseline", out_a, re.M) is not None, out_a[-400:])
         check("c5 (S-172) the NEXT line drops --write-baseline after a clean carry and keeps it when a path was skipped",
               len(nx_c) == 1 and "--write-baseline" not in nx_c[0] and len(nx_t) == 1 and "--write-baseline --i-am-architect" in nx_t[0], (nx_c, nx_t))
 
@@ -4439,6 +4446,28 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     section_audit_rerun(work)
     section_engine(work)
     section_lint(work)
+
+    # flow.py progress (2.9.14): percent from flow.py, history under HOME, the project stays untouched
+    with tempfile.TemporaryDirectory() as td:
+        pg, home = Path(td) / "p", Path(td) / "home"
+        shutil.copytree(KIT / "payload/tools", pg / "tools")
+        (pg / ".hermes/plans").mkdir(parents=True)
+        home.mkdir()
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+        def prog():
+            r = subprocess.run([sys.executable, "-I", "-B", str(pg / "tools/flow.py"), "progress"], cwd=pg, env=env,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            return r.returncode, r.stdout + r.stderr
+        rc, o = prog()
+        check("pg1 flow.py progress: no STEPS.md says so instead of inventing a percent", rc == 0 and "няма STEPS.md" in o, (rc, o[-300:]))
+        (pg / ".hermes/plans/STEPS.md").write_text("| step | date | event | module | evidence |\n|---|---|---|---|---|\n"
+            "| S-01 | 2026-01-01 | ACCEPTED | - | x |\n| S-02 | 2026-01-01 | PLANNED | - | x |\n", encoding="utf-8")
+        before = sorted(str(p) for p in pg.rglob("*"))
+        rc, o = prog()
+        check("pg2 flow.py progress: 1 of 2 steps is 50%, and with no session logs hours are 'little data'",
+              rc == 0 and "1 от 2 стъпки" in o and "50.0%" in o and "малко данни" in o, (rc, o[-300:]))
+        check("pg3 flow.py progress: writes its history under HOME and nothing in the project",
+              (home / ".dsh/aw-kit/progress_history.json").is_file() and sorted(str(p) for p in pg.rglob("*")) == before)
 
     # ---- every pristine check must still exist (allowing a documented rename)
     missing = [n for n in PRISTINE_NAMES if n not in checks and n not in skips]

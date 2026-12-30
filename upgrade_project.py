@@ -329,7 +329,7 @@ def upgrade(target: Path, apply: bool = False) -> int:
 
     zrel = zpath.relative_to(target).as_posix() if zpath.exists() else "none"
     print(f"KIT-UPGRADE DONE from={old_v} to={new_v} replace={n_rep} add={n_add} local={n_loc} keys={n_key} backup={zrel}")
-    wb = "" if bl_new is not None and not (skipped or (n_key and "tools/kit.env" in mkeys) or any(k == "ADD" and r in mkeys for k, r, _ in actions)) else "python3 -I -B tools/aw.py integrity --write-baseline --i-am-architect  ->  "
+    wb = "" if bl_new is not None and not (skipped or (n_key and "tools/kit.env" in mkeys) or any(k == "ADD" and (r in mkeys or r.startswith(("tools/", ".hermes/prompts/", ".aw/checks.d/"))) for k, r, _ in actions)) else "python3 -I -B tools/aw.py integrity --write-baseline --i-am-architect  ->  "
     print(f"NEXT: {wb}python3 -I -B tools/aw.py integrity  ->  python3 -I -B tools/aw.py doctor  ->  git config core.hooksPath .githooks")
     print(f"LEDGER: ### {stamp} ARCH-UPGRADE kit {old_v} -> {new_v} | replace={n_rep} add={n_add} local={n_loc} keys={n_key} backup={zrel} | UNMEASURED: none")
     return 0

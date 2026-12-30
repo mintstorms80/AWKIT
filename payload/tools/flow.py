@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """flow.py - read-only flow telemetry (M-23, S-70). Every number is printed by a parser of THIS project's registers; a source that is absent or empty prints `MISSING <metric>: <reason>`, never a guess (AGENTS.md rule 1).
 Usage: python3 -I -B tools/flow.py stats [project_root] [--write] [--db name=path]... [--selftest path] [--today YYYY-MM-DD]
+       python3 -I -B tools/flow.py progress [project_root ...] [--hours 4]   (plan percent and hours left; see progress())
        python3 -I -B tools/flow.py forecast [project_root] [--today YYYY-MM-DD] [--backtest] [--pace N] [--client]
 forecast (S-71) prints only `FORECAST` lines (or `MISSING forecast: <reason>`): seed 20261204, 10000 trials over the (PLANNED rows, non-retro ACCEPTED rows) pairs of the last <= 28 active days; an eta is printed in calendar days or DIVERGES. A backtest (cutoffs with >= 14 active days before and >= 7 after) calibrates it; --backtest lists every cutoff; --pace N prints only `FORECAST ASSUMED` (open items at N per week); --client also writes .hermes/plans/FORECAST_latest.md.
 --write only fills .hermes/plans/FLOW_latest.md (generated). --db = a Hermes state.db (read-only, table sessions), repeatable. --selftest = the kit selftest.py whose BUDGETS list is checked. --today fixes the date of the author-wait rule.
@@ -13,6 +14,162 @@ from fractions import Fraction
 from pathlib import Path
 
 USAGE = "usage: flow.py stats [project_root] [--write] [--db name=path]... [--selftest path] [--today YYYY-MM-DD] | flow.py forecast [project_root] [--today YYYY-MM-DD] [--backtest] [--pace N] [--client]"
+def progress(argv):
+    """`flow.py progress [project ...] [--hours 4]`: percent of the plan, hours per step and hours left, in Bulgarian.
+    No project = the current folder. The project is only read; hours come from the DSH session logs (needs `zstd`), and the
+    per-day data is kept in ~/.dsh/aw-kit/progress_history.json, so it outlives the logs."""
+    import collections, datetime, glob, json, os, shutil, subprocess
+
+    GAP = 600  # s: a longer silence is a break, not work
+    WINDOW = 28  # active days used for the average
+    HISTORY = os.path.join(os.path.expanduser('~'), '.dsh', 'aw-kit', 'progress_history.json')
+
+
+    def busy(times):
+        t = sorted(times)
+        return sum(b - a for a, b in zip(t, t[1:]) if b - a <= GAP) / 3600
+
+
+    def estimate(days):
+        """days = {date: [hours, accepted steps]} -> (hours per step, best, worst) over days with work and steps, or None"""
+        use = [v for _, v in sorted(days.items()) if v[0] > 0][-WINDOW:]
+        steps = sum(s for _, s in use)
+        if steps < 3:
+            return None
+        mean = sum(h for h, _ in use) / steps
+        ratios = [h / s for h, s in use if s >= 2] or [mean]  # a one-step day says little about the spread
+        return mean, min(ratios + [mean]), max(ratios + [mean])
+
+
+    def check(days, past):
+        """past = {date: predicted hours per step} -> (date, predicted, real since the next day, steps) of the oldest checkable one"""
+        for day in sorted(past):
+            later = [v for d, v in days.items() if d > day]
+            steps = sum(s for _, s in later)
+            if steps >= 3:
+                return day, past[day], sum(h for h, _ in later) / steps, steps
+
+
+    assert busy([0, 60, 5000, 5060]) == 120 / 3600
+    assert estimate({'a': [2, 4], 'b': [3, 2]}) == (5 / 6, .5, 1.5)
+    assert estimate({'a': [2, 1]}) is None
+    assert check({'a': [9, 1], 'b': [2, 4]}, {'a': .7}) == ('a', .7, .5, 4)
+
+
+    def session_times(project):
+        name = re.sub(r'[^A-Za-z0-9_.-]', lambda m: '~%04X' % ord(m[0]), re.sub(r'[\\/:]+', '-', project))
+        out = []
+        if not shutil.which('zstd'):
+            return out  # no decompressor: the percent still prints, hours say `little data`
+        for f in glob.glob(os.path.join(os.path.expanduser('~'), '.dsh', 'sessions', '--%s--' % name, '*', 'session.v4.jsonl.zstd')):
+            raw = subprocess.run(['zstd', '-dc', f], capture_output=True).stdout.decode('utf-8', 'replace')
+            for x in raw.split('\n'):  # not splitlines(): U+2028 inside a message cuts a row
+                try:
+                    e = json.loads(x)
+                except ValueError:
+                    continue
+                if e.get('time'):
+                    out.append(e['time'] / 1000)
+        return out
+
+
+    def accepted_by_day(plans):
+        """{date: steps} from STEPS.md; accepts written with a back date (`### ARCH-ACCEPT <date> retro`) are left out."""
+        with open(os.path.join(plans, 'STEPS.md'), encoding='utf-8') as fh:
+            rows = re.findall(r'^\| (S-\w+) \| (\S+) \| (\w+) \|[^|]*\| ([^|\n]*)', fh.read(), re.M)
+        try:
+            with open(os.path.join(plans, 'AUDIT_LEDGER.md'), encoding='utf-8', errors='replace') as fh:
+                ledger = fh.read().split('\n')
+        except OSError:
+            ledger = []
+        last = {r[0]: r for r in rows}
+        out = collections.Counter()
+        for sid, day, event, evidence in last.values():
+            m = re.search(r'AUDIT_LEDGER\.md:(\d+)', evidence)
+            line = ledger[int(m[1]) - 1].split() if m and 0 < int(m[1]) <= len(ledger) else []
+            if event == 'ACCEPTED' and not (line[:2] == ['###', 'ARCH-ACCEPT'] and line[3:4] == ['retro']):
+                out[day] += 1
+        return out
+
+
+    def collect(project, saved):
+        """merge today's logs into the saved days of one project: hours never shrink, steps always come from STEPS.md"""
+        days = saved.setdefault('days', {})
+        by = collections.defaultdict(list)
+        for t in session_times(project):
+            by[datetime.date.fromtimestamp(t).isoformat()].append(t)
+        if by:
+            saved.setdefault('since', (datetime.date.fromisoformat(min(by)) + datetime.timedelta(days=1)).isoformat())  # first day is partial
+        steps = accepted_by_day(os.path.join(project, '.hermes', 'plans'))
+        for d in set(by) | set(days):
+            if d >= saved.get('since', '9'):
+                days[d] = [round(max(busy(by.get(d, [])), days.get(d, [0])[0]), 3), steps.get(d, 0)]
+
+
+    def report(project, per_day, history):
+        print('=== %s' % os.path.basename(project))
+        if not os.path.isfile(os.path.join(project, '.hermes', 'plans', 'STEPS.md')):
+            print('ПРОГРЕС: няма STEPS.md, процент не може да се сметне честно.')
+            return
+        flow = subprocess.run([sys.executable, '-I', '-B', os.path.abspath(__file__), 'stats', project],
+                              capture_output=True, text=True, encoding='utf-8', errors='replace').stdout
+        m = re.search(r'FLOW steps total=\d+ accepted=(\d+) open=(\d+) blocked=(\d+) obsolete=\d+ pct=([\d.]+)', flow)
+        if not m:
+            print('ПРОГРЕС: flow.py не даде ред `FLOW steps`.')
+            return
+        done, left, blocked, pct = int(m[1]), int(m[2]), int(m[3]), m[4]
+        print('ПРОГРЕС: %s%% — %d от %d стъпки приети, %d отворени, %d блокирани' % (pct, done, done + left + blocked, left, blocked))
+        saved = history.setdefault(project, {})
+        collect(project, saved)
+        days = saved['days']
+        e = estimate(days)
+        active = [h for h, _ in days.values() if h > 0]
+        if not e:
+            print('ЧАСОВЕ: малко данни, трябват поне 3 приети стъпки в записаните сесии.')
+            return
+        mean, best, worst = e
+        print('СТЪПКА: средно %.2f ч. (по дни от %.2f до %.2f), данни от %d дни' % (mean, best, worst, len(active)))
+        need = left * mean
+        print('ОСТАВАТ: ~%.1f ч. (от %.1f до %.1f) = %.1f дни по %g ч.; при досегашното темпо %.1f ч./ден = %.1f дни'
+              % (need, left * best, left * worst, need / per_day, per_day,
+                 sum(active) / len(active), need / (sum(active) / len(active))))
+        past = saved.setdefault('forecasts', {})
+        c = check(days, past)
+        if c:
+            print('ПРОВЕРКА: прогнозата от %s беше %.2f ч./стъпка, реално после %.2f (%d стъпки)' % c)
+        else:
+            print('ПРОВЕРКА: още няма стара прогноза с 3 приети стъпки след нея.')
+        past.setdefault(datetime.date.today().isoformat(), round(mean, 3))
+        print('Грубо: не брои новите стъпки, които тепърва ще влязат в плана.')
+
+
+    def run(args):
+        sys.stdout.reconfigure(encoding='utf-8')
+        per_day = 4.0
+        if '--hours' in args:
+            i = args.index('--hours')
+            per_day = float(args[i + 1])
+            del args[i:i + 2]
+        try:
+            with open(HISTORY, encoding='utf-8') as fh:
+                history = json.load(fh)
+        except FileNotFoundError:
+            history = {}
+        for p in args or [os.getcwd()]:
+            report(os.path.abspath(p), per_day, history)
+        os.makedirs(os.path.dirname(HISTORY), exist_ok=True)
+        with open(HISTORY + '.tmp', 'w', encoding='utf-8') as fh:
+            json.dump(history, fh, ensure_ascii=False, indent=1)
+        os.replace(HISTORY + '.tmp', HISTORY)
+
+
+    run(argv)
+
+
+if sys.argv[1:2] == ["progress"]:
+    progress(sys.argv[2:])
+    sys.exit(0)
+
 argv = sys.argv[1:]
 args, DB, OPT, i = [], [], {}, 0
 while i < len(argv):
