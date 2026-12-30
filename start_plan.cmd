@@ -1,7 +1,7 @@
 @echo off
 rem Double-click in the PROJECT folder: starts the Hermes architect profile in PLAN / ACCEPT mode (no cards).
 rem Profile for one run: set AW_ARCH_PROFILE=... (default: architect, as START_ARCHITECT.cmd).
-rem Model: tools\kit.env MODEL_PLAN (default when empty: AW_ARCH_MODEL or claude-sonnet-5-5; override: set AW_PLAN_MODEL=...).
+rem Model: tools\kit.env MODEL_PLAN (default when empty: AW_ARCH_MODEL or claude-sonnet-5-6; override: set AW_PLAN_MODEL=...).
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -12,7 +12,7 @@ if not exist tools\aw.py (
 )
 if "%AW_PLAN_MODEL%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "MODEL_PLAN=" tools\kit.env') do set "AW_PLAN_MODEL=%%B"
 if "%AW_PLAN_MODEL%"=="" set "AW_PLAN_MODEL=%AW_ARCH_MODEL%"
-if "%AW_PLAN_MODEL%"=="" set "AW_PLAN_MODEL=claude-sonnet-5-5"
+if "%AW_PLAN_MODEL%"=="" set "AW_PLAN_MODEL=claude-sonnet-5-6"
 if "%AW_ARCH_PROFILE%"=="" if exist tools\kit.env for /f "tokens=1,* delims==" %%A in ('findstr /b "PROFILE_PLAN=" tools\kit.env') do set "AW_ARCH_PROFILE=%%B"
 if "%AW_ARCH_PROFILE%"=="" set "AW_ARCH_PROFILE=architect"
 if "%AW_ARCH_PROVIDER%"=="" set "AW_ARCH_PROVIDER=anthropic"

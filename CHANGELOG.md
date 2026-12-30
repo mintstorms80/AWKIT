@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2.9.15 - 2026-12-24 (Author: D-185, D-158; AUD-194, AUD-195, AUD-196)
+- `payload/tools/kit.env`, `start_architect.cmd`, `start_plan.cmd`, `README.md`, `selftest.py` (S-207; AUD-194): a new project starts on the current models - `MODEL_CARDS=claude-sonnet-5-6` (was claude-sonnet-5-5), the fallback model of `START_PLAN.cmd` and `START_ARCHITECT.cmd` is claude-sonnet-5-6, `EFFORT_PLAN=medium` (was high); `MODEL_PLAN` stays empty. An upgrade does not change existing lines of a project's `tools/kit.env`.
+- `selftest.py` (S-210; AUD-195): new case a21b judges the shipped default `EFFORT_PLAN=medium` (before, no case failed when the default changed); selftest 512 -> 513.
+- `selftest.py` (S-228; AUD-196): the baseline-carry cases c1..c6 upgrade from the newest older version that differs in a REPLACEd frozen-core file (a release that changes only defaults had nothing to carry from its predecessor, so c1, c2, c3 and c5 failed); new case c7: an upgrade from the direct predecessor carries 0 and leaves `.aw/baseline.json` as it was; selftest 513 -> 514.
+
 ## 2.9.14 - 2026-12-23 (Author 2026-12-23: 1a, 2a)
 - `payload/tools/flow.py`, `selftest.py`: `flow.py progress` - how much of the plan is done, hours per step and hours left (hours from DSH session logs, history in `~/.dsh/aw-kit/`, the project is only read); selftest 508 -> 511. A subcommand, not a new file: a new `tools/*` file leaves `integrity` FAIL after upgrade while NEXT says no re-baseline (open).
 - `upgrade_project.py`, `selftest.py`: an upgrade that ADDs a file under `tools/`, `.hermes/prompts/` or `.aw/checks.d/` now keeps `--write-baseline` in its NEXT line (before, `integrity` failed with no hint); closes the open note above; selftest 511 -> 512.

@@ -2226,11 +2226,29 @@ def section_upgrade(work):
     # c1-c5 (S-172, D-121): --apply carries the baseline sha of pristine REPLACEd paths and nothing else
     import json
     prevs = sorted({v for v in re.findall(r"^\+(2\.\d+\.\d+)$", hist, re.M) if tuple(map(int, v.split("."))) < tuple(map(int, CUR.split(".")))}, key=lambda v: tuple(map(int, v.split("."))))
-    if not prevs:
-        for nm in ("c1", "c2", "c3", "c4", "c5"):
-            skip(f"{nm} baseline carry (S-172)", "the kit history holds no version older than the current one")
+    # S-228 2a (AUD-196): PV is the newest older release that differs from the current payload in at least one frozen-core file the upgrade
+    # REPLACEs (decided by comparing the files); a release that changes only defaults has nothing to carry from its direct predecessor
+    sys.path.insert(0, str(KIT))
+    from init_project import is_engine
+
+    def core_differs(ver):
+        ok = work / f"oldkit_{ver}_pv"
+        if not ok.exists():
+            export_ver(ver, ok)
+        for src in sorted((KIT / "payload").rglob("*")):
+            rel = src.relative_to(KIT / "payload").as_posix()
+            old = ok / "payload" / rel
+            if (src.is_file() and old.is_file() and is_engine(rel)
+                    and (rel.startswith(("tools/", ".hermes/prompts/", ".aw/checks.d/")) or rel == ".hermes/plans/TASK_CARD.template.md")
+                    and old.read_bytes().replace(b"\r\n", b"\n") != src.read_bytes().replace(b"\r\n", b"\n")):
+                return True
+        return False
+
+    PV = next((v for v in reversed(prevs) if core_differs(v)), None)
+    if PV is None:
+        for nm in ("c1", "c2", "c3", "c4", "c5", "c6"):
+            check(f"{nm} baseline carry (S-172)", False, "no older version differs from the current payload in a frozen-core file the upgrade REPLACEs")
     else:
-        PV = prevs[-1]
 
         def carry_proj(name, tamper=False, baseline=True, rel_t=None):
             p = make_old(PV, name)
@@ -2286,6 +2304,20 @@ def section_upgrade(work):
               rc_a == 0 and "ADD tools/review_pack.py" in out_a and re.search(r"^NEXT: .*--write-baseline", out_a, re.M) is not None, out_a[-400:])
         check("c5 (S-172) the NEXT line drops --write-baseline after a clean carry and keeps it when a path was skipped",
               len(nx_c) == 1 and "--write-baseline" not in nx_c[0] and len(nx_t) == 1 and "--write-baseline --i-am-architect" in nx_t[0], (nx_c, nx_t))
+
+    # c7 (S-228, AUD-196): the direct predecessor shares every frozen-core file with this payload, so the carry moves nothing
+    c7 = "c7 (AUD-196) an upgrade from the newest older version with no changed frozen-core file carries 0, leaves .aw/baseline.json byte-for-byte and integrity OK"
+    if not prevs or prevs[-1] == PV:
+        skip(c7, "the newest older version is the carry source of c1..c5 (or there is none)")
+    else:
+        P_z = make_old(prevs[-1], "u_carry_zero")
+        aw(P_z, "integrity", "--write-baseline", "--i-am-architect")
+        z0 = (P_z / ".aw/baseline.json").read_bytes()
+        rc_zd, out_zd = sh([py, "-I", "-B", UPG, str(P_z)])
+        rc_z, out_z = sh([py, "-I", "-B", UPG, str(P_z), "--apply"])
+        riz, oiz = aw(P_z, "integrity")
+        check(c7, rc_zd == 0 and "BASELINE-CARRY would-carry=0 skipped=0" in out_zd and rc_z == 0 and "BASELINE-CARRY carried=0 skipped=0" in out_z
+              and (P_z / ".aw/baseline.json").read_bytes() == z0 and riz == 0 and oiz.startswith("INTEGRITY OK"), (prevs[-1], out_zd[-300:], out_z[-300:], oiz[-200:]))
 
     # u10, u11, u12: the three refusals (no commit, unknown version, newer target)
     P_nocommit = make_old("2.8.1", "u_nocommit", commit=False)
@@ -2347,8 +2379,8 @@ def section_upgrade(work):
     ke_sp = (SP / "tools/kit.env").read_text(encoding="utf-8")
     (SP / "tools/kit.env").write_text(ke_sp.replace("MODEL_PLAN=", "MODEL_PLAN=claude-opus-5-5"), encoding="utf-8", newline="\n")
     p_set = run_plan_cmd()
-    check("p1 START_PLAN.cmd passes -m from MODEL_PLAN in tools/kit.env (claude-opus-5-5), and when MODEL_PLAN is empty falls back to the default model (claude-sonnet-5-5)",
-          "-m claude-sonnet-5-5" in p_def and "START_PLAN_PROMPT.md" in p_def
+    check("p1 START_PLAN.cmd passes -m from MODEL_PLAN in tools/kit.env (claude-opus-5-5), and when MODEL_PLAN is empty falls back to the default model (claude-sonnet-5-6)",
+          "-m claude-sonnet-5-6" in p_def and "START_PLAN_PROMPT.md" in p_def
           and "-m claude-opus-5-5" in p_set and "START_PLAN_PROMPT.md" in p_set, (p_def, p_set))
 
     # u20 (S-09): a same-version kit hotfix (aw.py changed after the KIT_VERSION X commit, still X) is REPLACE on the next upgrade, not LOCAL
@@ -3015,6 +3047,10 @@ def section_audit_rerun(work):
     check("a21 EFFORT_PLAN parser (S-42b): lowercase ultra prints ultra; spaces around the key and a later duplicate use the same last-wins parser; invalid `Ultra` falls back to medium AND prints the ignore note (stderr under --level)",
           rcU == 0 and outU.strip() == "ultra" and rcSpace == 0 and outSpace.strip() == "ultra" and rcLast == 0 and outLast.strip() == "ultra"
           and rcBad == 0 and "medium" in outBad and note21 in outBad, (outU, outBad, outSpace, outLast))
+    lines21 = [x for x in base21.splitlines() if re.match(r"\s*EFFORT_PLAN\s*=", x)]
+    rcDef, outDef = eff21(base21)
+    check("a21b payload default EFFORT_PLAN (S-210, AUD-195): the unedited kit.env of a new project holds exactly one EFFORT_PLAN line, `EFFORT_PLAN=medium`, and `effort.py stage --plan --level` on it prints medium with rc 0",
+          lines21 == ["EFFORT_PLAN=medium"] and rcDef == 0 and outDef.strip() == "medium", (lines21, rcDef, outDef))
     T = new_project(work, "lintties22"); put(T, ".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
     code22 = r'''import sys, json
 sys.path.insert(0, sys.argv[1])
@@ -4412,7 +4448,7 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
         check("START_ARCHITECT.cmd (real cmd.exe, fake hermes): `chat --reasoning medium` + 'Session effort: medium.' on a fresh project, ultra once the answers are recorded, AW_ARCH_EFFORT wins, no tools\\effort.py = no flag and the first task unchanged",
               a1 and a2 and a3 and a4 and " chat --reasoning medium --in " in a1 and a1.endswith('do what it says. Session effort: medium."')
               and " chat --reasoning ultra --in " in a2 and a2.endswith('Session effort: ultra."') and " chat --reasoning high --in " in a3
-              and "--reasoning" not in a4 and "Session effort" not in a4 and a4.endswith('do what it says."') and a1.startswith("-p architect -m claude-sonnet-5-5 --provider anthropic chat"), (a1, a2, a3, a4))
+              and "--reasoning" not in a4 and "Session effort" not in a4 and a4.endswith('do what it says."') and a1.startswith("-p architect -m claude-sonnet-5-6 --provider anthropic chat"), (a1, a2, a3, a4))
         put_l = lambda rel, text, mode="w": open(LP2 / rel, mode, encoding="utf-8", newline="").write(text)
         put_l(".hermes/plans/cards/T-050.md", LINT_CARD_ROTE)
         put_l(".hermes/plans/cards/QUEUE_2026-11-08.md", "# QUEUE 2026-11-08 - launch\nChain: base=3 | T-050:+0 | final=3\n\n## START BLOCK (paste once)\n```\n" + qblock + "\n```\nReturn line.\n")
