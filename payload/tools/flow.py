@@ -378,12 +378,14 @@ else:
                 ACT.append(f"FLOW ACTION card-quality fpy={l10.count('PASS') / 10:.2f} over the last 10 card ids")
 
 # --- questions (QUESTIONS.md headings `## Q-NNN | <time> | ...` and `ANSWER Q-NNN <date>` lines) ---
-qs = rd("QUESTIONS.md")
+QID = r"Q-(?:(?:T|CHK|SPEC)-\d{3,5}-\d+|\d+)"  # questions.ID; no sibling import: flow.py also runs as a lone copy
+qs, qf = rd("QUESTIONS.md"), sorted((PL / "questions").glob("Q-*.md"))
+if qf: qs = (qs or "") + "".join("\n" + (rd("questions/" + p.name) or "") for p in qf)
 if qs is None:
     miss("questions", "no QUESTIONS.md under .hermes/plans")
 else:
-    heads = re.findall(r"^## (Q-\d+) \| (\S+) \|", qs, re.M)
-    ans = {m.group(1): m.group(2) for m in re.finditer(r"^\s*ANSWER (Q-\d+) (\d{4}-\d\d-\d\d)", qs, re.M)}
+    heads = re.findall(rf"^## ({QID}) \| (\S+) \|", qs, re.M)
+    ans = {m.group(1): m.group(2) for m in re.finditer(rf"^\s*ANSWER ({QID}) (\d{{4}}-\d\d-\d\d)", qs, re.M)}
     lat = [(day(ans[q]) - day(t)).days for q, t in heads if q in ans]
     lp = str(pct(lat, .5)) if lat else "n/a"
     OUT.append(f"FLOW questions open={sum(q not in ans for q, _ in heads)} latency_p50_days={lp}")

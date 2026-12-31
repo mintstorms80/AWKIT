@@ -30,11 +30,11 @@ Run from the project root. Any mismatch => STOP (R-1).
 NEW: <FILE|NONE>
 
 ## STEPS
-One command or one patch per row. Heredoc payloads are fenced blocks below the table. A patch needs its OLD and NEW texts written by their own two rows first (both under gate_output/, which needs no OWNS entry).
+One command or one patch per row. Heredoc payloads are fenced blocks below the table. Write a patch's OLD and NEW files by their own rows first.
 | # | Action | Expected |
 |---|---|---|
 | 1 | write `<FILE>` (block below) | `file exists` |
-| 2 | RED: `timeout --signal=KILL <SEC> <TEST CMD>` | `<N> failed` |
+| 2 | RED: `timeout --signal=KILL <SEC> bash -c '<TEST CMD>; r=$?; echo rc=$r; exit $r' > .hermes/plans/gate_output/T-NNN.red.txt 2>&1` | `<N> failed` |
 | 3 | write `.hermes/plans/gate_output/T-NNN.old.txt` and `.hermes/plans/gate_output/T-NNN.new.txt` (blocks below) | `file exists` |
 | 4 | `timeout --signal=KILL 60 python3 -I -B tools/aw.py patch <FILE> .hermes/plans/gate_output/T-NNN.old.txt .hermes/plans/gate_output/T-NNN.new.txt` | `PATCH OK` |
 | 5 | `timeout --signal=KILL <SEC> <TEST CMD>` | `<N> passed` |
@@ -47,6 +47,8 @@ EOF
 
 ## RED PROOF
 Step 2 must fail for the stated reason; paste the failing line into WORKLOG. (CENSUS: `n/a - read-only`. Characterization: `n/a - must pass on the first run; a failure => STOP, never edit the test`.)
+The audit wants `gate_output/T-NNN.red.txt`: a failed run after `start` with this text in it.
+RED EXPECT: <TEXT>
 
 ## GATE
 CHAIN: ran=<N> +<K> -> ran=<N+K> (MEASURED|UNMEASURED)
@@ -57,6 +59,7 @@ CHAIN: ran=<N> +<K> -> ran=<N+K> (MEASURED|UNMEASURED)
 
 ## INVARIANTS
 - no frozen file, no new dependency, no commit, no baseline or ratchet move
+- weaker test: only with a line `TEST CHANGE: <file>::<test> - <reason>`
 
 ## STOP
 Mismatch, file outside OWNS, gate below floor, secret-like text, ambiguity => ROLLBACK, FAIL format, `--ask`. A pre-flight `count` different from CHAIN `ran` => STOP.
@@ -65,11 +68,11 @@ Mismatch, file outside OWNS, gate below floor, secret-like text, ambiguity => RO
 `python3 -I -B tools/aw.py restore T-NNN` => `RESTORED <N> file(s) from backups/T-NNN/`. Files under NEW: are not removed: list each as `CREATED <path>` in WORKLOG.
 
 ## EVIDENCE
-gate_output/T-NNN.txt + WORKLOG entry (real `date -Iseconds`) + the one-line result. The row transcript is `gate_output/T-NNN.run.txt`; `T-NNN.txt` belongs to gate.sh.
+gate_output/T-NNN.txt + WORKLOG entry (real `date -Iseconds`) + the one-line result.
 
 ## AFTER
 Architect: re-baseline? yes|no (`integrity --write-baseline --i-am-architect --allow <PATHS>`). Ratchet is raised once, to the queue `final=`. Ledger row. METRICS row.
 
 ## DRY-RUN PROOF
 <PASTE COMMANDS AND REAL OUTPUT> (required from Status READY)
-Run `python3 -I -B tools/aw.py dry-run <ID>` and paste its output; its first line `DRY-RUN <ID> ROWS sha=<12 hex> n=<rows>` must stay in this section (card-lint L61 compares it with the current command rows).
+Run `python3 -I -B tools/aw.py dry-run <ID>` and paste its output; its first line `DRY-RUN <ID> ROWS sha=<12 hex> n=<rows>` must stay in this section.

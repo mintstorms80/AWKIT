@@ -3,6 +3,8 @@
 
 Which DeepSeek Harness (DSH) children are working now, since when each is silent and which command it waits on.
 Reads the session logs (DSH_HOME, else the .dsh of the home folder) and writes nothing. Needs the `zstd` program.
+CUT <child> <time>: the last turn of a child of the current session (DSH_SESSION_ID; every child when that is not set)
+ended at the length limit, whether it still counts as working or has finished. No text of an answer is printed.
 NOT YET TRIED ON A LIVE STUCK CHILD: only on made-up logs.
 Exit: 0 = logs were read, or none is that recent; 2 = nothing could be read or bad arguments; 1 = self-test failed.
 A log that cannot be read gets an UNREADABLE line of its own: its children are unknown, not calm."""
@@ -48,6 +50,24 @@ def look(ev, now):
             pass
         calls.append((name, ' '.join(str(args).split())[:160], mins(at)))
     return label, head.get('agentPreset', ''), mins(head.get('createdAt', last)), mins(last), calls
+
+
+def cut(ev, me):
+    """(child, time in ms) when the LAST turn of a child of session `me` (any child if `me` is empty) ended max-tokens, else None."""
+    head, label, at = {}, '', None
+    for e in ev:
+        t, d = e.get('type'), e.get('data') or {}
+        if t == 'session':
+            head = e
+        elif t == 'subagent/descriptor':
+            label = d.get('label', '')
+        elif t == 'turn/start':
+            at = None
+        elif t == 'turn/end':
+            at = (e.get('time') or 0) if (d.get('reason') or {}).get('kind') == 'max-tokens' else None
+    if head.get('origin') != 'subagent' or at is None or (me and head.get('parentSession') != me):
+        return None
+    return ' '.join(str(label).split()) or head.get('id', '?'), at
 
 
 def verdict(total, silent):
@@ -115,6 +135,7 @@ def main(argv):
         print('UNREADABLE: no `zstd` program on PATH, the session logs cannot be read - the state of the children is unknown.')
         return 2
     seen = read = bad = found = 0
+    me = os.environ.get('DSH_SESSION_ID', '')
     for folder in sorted(glob.glob(os.path.join(glob.escape(root), '*', '*'))):
         logs = glob.glob(os.path.join(glob.escape(folder), 'session*.jsonl*'))
         if not logs:
@@ -129,11 +150,15 @@ def main(argv):
             if not any(e.get('type') == 'session' for e in ev):
                 raise ValueError('no session events in it' if known else 'no %s here, only a log with another name' % LOG_NAME)
             r = look(ev, now)
+            c = cut(ev, me)
+            c = c and 'CUT %s %s' % (c[0], time.strftime('%Y-%m-%d %H:%M', time.localtime(c[1] / 1000)))
         except Exception as error:  # any surprise in one log is said and the other logs are still read
             bad += 1
             print('UNREADABLE %s: %s: %s' % (folder, type(error).__name__, error))
             continue
         read += 1
+        if c:
+            print(c)
         if not r:
             continue
         found += 1

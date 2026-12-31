@@ -120,7 +120,7 @@ def aw(P: Path, *a, env=None, timeout=300):
 
 # ================================================================ kit-lint (data-driven doc-rot guard)
 GENERATED = (  # paths a project creates at run time; every other referenced path must exist in payload/
-    ".aw/baseline.json", ".aw/baseline.log", ".aw/ledger.json", ".aw/task-start",
+    ".aw/baseline.json", ".aw/baseline.log", ".aw/ledger.json", ".aw/task-start", ".aw/test_shape.json",
     ".hermes/plans/REPORT_latest.md", ".hermes/plans/LEARN_latest.md", ".hermes/plans/gate_output/*", ".hermes/plans/backups/*",
     ".hermes/plans/HANDOFF_*.md", ".hermes/plans/QUESTIONNAIRE_*.md", ".hermes/plans/AUTHOR_ANSWERS_*.md",
     ".hermes/plans/ROADMAP_*.md", ".hermes/plans/cards/QUEUE_*.md", ".hermes/plans/cards/T-*.md",
@@ -146,7 +146,7 @@ MARKERS = [
     ("payload/.hermes/plans/MODULES.md", [r"^\| ID \| Module \| Purpose \| OWNS \| Depends \| Wave \| Gate \| Decides \| Status \|"]),
 ]
 FORBIDDEN_CMDS = {"integrity", "ratchet", "gate", "audit", "doctor", "start", "restore", "backup", "patch", "report", "ask", "answer",
-                  "next-id", "card-lint", "dry-run", "queue-check", "modules", "improve"}
+                  "next-id", "card-lint", "dry-run", "queue-check", "modules", "improve", "after-timeout"}
 RE_WR = re.compile(r"worker_report\.py\s+(--[a-z-]+)")
 ENGINE_BUDGET = 1270   # CONTRACT asks ~900; v2.0.1 (17 commands incl. the card linter, a subset of the 46 rules) measured 1226 lines
 
@@ -2200,6 +2200,39 @@ def section_install(work: Path, kit: Path = KIT):
     ir("--target", "hermes", "--apply", home=D)
     rc, out, line = doc()
     check("d2 doctor: after --apply -> OK roles", rc == 0 and line.startswith("DOCTOR OK roles: hermes:"), (rc, line or out))
+    # S-302 (AUD-225): which target doctor names; missing roles count before outdated ones. Every home is a fixture.
+    import hashlib
+
+    def aged_host(root, target, gone=(), old=()):
+        ir("--target", target, "--apply", home=root, cwd=P)
+        mf = root / ("profiles" if target == "hermes" else "presets") / ".aw-roles.json"
+        m = json.loads(mf.read_text(encoding="utf-8"))
+        for rel in gone:
+            (root / rel).unlink()
+        for rel in old:     # a file the installer wrote and the kit has changed since: OUTDATED
+            (root / rel).write_bytes(b"old\n")
+            m[rel] = hashlib.sha256(b"old\n").hexdigest()
+        mf.write_text(json.dumps(m), encoding="utf-8", newline="\n")
+
+    def two_hosts(tag, hermes, dsh):
+        H, U = hermes_home("h302" + tag), base / ("u302" + tag)
+        aged_host(H, "hermes", **hermes)
+        aged_host(U / ".aw-kit/dsh-roles", "dsh", **dsh)
+        rc, out = aw(P, "doctor", env={**os.environ, "HERMES_HOME": str(H / "profiles/deepseek-worker"), "CLAUDE_CONFIG_DIR": str(DC),
+                                       "DSH_HOME": str(U / ".dsh"), "HOME": str(U), "USERPROFILE": str(U)})
+        return rc, next((l for l in out.splitlines() if re.match(r"DOCTOR \w+ roles:", l)), out)
+
+    souls = [f"profiles/{n}/SOUL.md" for n in names]
+    presets = [f"presets/{r}.patch.yml" for r in ROLE_NAMES]
+    rc, line = two_hosts("a", {"gone": souls[:2]}, {"old": presets[:3]})
+    check("s302-k1 doctor: Hermes lacks two roles, DSH has three outdated -> WARN names dsh and `--target dsh --apply`",
+          rc == 0 and line.startswith("DOCTOR WARN roles: dsh: outdated ") and "--target dsh --apply" in line, (rc, line))
+    rc, line = two_hosts("b", {"old": souls[:3]}, {"gone": presets[:2]})
+    check("s302-k2 doctor: Hermes has three outdated roles, DSH lacks two -> WARN names hermes and `--target hermes --apply`",
+          rc == 0 and line.startswith("DOCTOR WARN roles: hermes: outdated ") and "--target hermes --apply" in line, (rc, line))
+    rc, line = two_hosts("c", {}, {"old": presets[:3]})
+    check("s302-k3 doctor: Hermes complete, DSH outdated -> OK hermes",
+          rc == 0 and line.startswith("DOCTOR OK roles: hermes:"), (rc, line))
     envf.write_text(re.sub(r"(?m)^KIT_HOME=.*$", "KIT_HOME=" + (base / "gone").as_posix(), txt), encoding="utf-8", newline="")
     rc, out, line = doc()
     envf.write_text(re.sub(r"(?m)^KIT_HOME=.*\n", "", txt), encoding="utf-8", newline="")
@@ -2394,6 +2427,35 @@ def section_dsh(work: Path, kit: Path = KIT):
     rc2, out2 = ir("--doctor", k=K)
     check("gd5 dsh guard: --doctor says WARN, not OK, while the guard is missing or outdated",
           out.startswith("WARN dsh: missing card-guard") and out2.startswith("WARN dsh: ") and "outdated card-guard" in out2, (rc, out, rc2, out2))
+    # ---- S-317: the delete guard and the copies come with the bundle, for every role
+    vfiles = ("aw-delete-guard.mjs", "aw-vault-hook.mjs", "aw_vault.py")
+    V = base / "vault mount"
+    rc0, out0 = ir("--target", "dsh", home=V)
+    planned = V.exists()
+    rc, out = ir("--target", "dsh", "--apply", home=V)
+    manifest = load(V / "presets/.aw-roles.json") or {}
+    check("vm1 dsh copies: the plan says MISSING for the three files and writes nothing; --apply writes the kit's bytes and records them",
+          rc0 == 0 and not planned and rc == 0 and all(re.search(rf"(?m)^{label} MISSING ", out0) and re.search(rf"(?m)^{label} SAME ", out)
+          for label in ("DELETE-HOOK", "VAULT-HOOK", "VAULT-TOOL"))
+          and all(n in manifest and (V / n).read_bytes() == (kit / "roles" / n).read_bytes().replace(b"\r\n", b"\n") for n in vfiles),
+          (rc0, out0, rc, out, manifest))
+    got = {r: [p for p in (preset(V, r) or {}).get("plugins", []) if p["id"] in ("aw-delete-guard", "aw-vault-hook")] for r in ROLE_NAMES}
+    check("vm2 dsh copies: every preset mounts the delete guard and then the vault hook, by absolute path, the hook with its role",
+          got == {r: [{"id": "aw-delete-guard", "name": Path(os.path.abspath(V / vfiles[0])).as_posix()},
+                      {"id": "aw-vault-hook", "name": Path(os.path.abspath(V / vfiles[1])).as_posix(), "config": {"role": r}}]
+                  for r in ROLE_NAMES}, got)
+    before = tree(V)
+    rc, out = ir("--target", "dsh", "--apply", home=V)
+    check("vm3 dsh copies: a second --apply changes no byte and no time", rc == 0 and tree(V) == before, (rc, out))
+    W = base / "vault worker"
+    rc, out = ir("--target", "dsh", "--role", "worker", "--apply", home=W)
+    check("vm4 dsh copies: --role worker writes the three files too", rc == 0 and all((W / n).is_file() for n in vfiles), (rc, out))
+    vname = "vm5 dsh copies: node aw-delete-guard.mjs --self-test of the installed file ends with PASS"
+    if not shutil.which("node"):
+        skip(vname, "no node on PATH")
+    else:
+        rc, out = sh([shutil.which("node"), V / vfiles[0], "--self-test"], cwd=base)
+        check(vname, rc == 0 and "DELETE-GUARD SELFTEST PASS" in out, (rc, out))
     # ---- S-275: stuck.py comes with the bundle, for the conductor
     tname, tsrc = "stuck.py", (kit / "roles/stuck.py").read_bytes().replace(b"\r\n", b"\n")
 
@@ -2548,6 +2610,7 @@ def section_stuck(work: Path, kit: Path = KIT):
     if not zstd:
         for n in names:
             skip(n, "no zstd on PATH")
+        skip("sk8 stuck: the CUT line", "no zstd on PATH")
         return
     H = base / "dsh"
     log(H, "a", pack(child("silent", 50, 30, command="sleep   999\nnow")))
@@ -2580,6 +2643,14 @@ def section_stuck(work: Path, kit: Path = KIT):
     rc2, out2 = run(O, "12")
     check(names[3], rc == 0 and "no session log was written in the last 6 h (1 older" in out and "yesterday" not in out
           and rc2 == 0 and "| yesterday" in out2, (rc, out, rc2, out2))
+
+    C = base / "cut"
+    cut = lambda label, kind: child(label, 40, 30) + json.dumps({"type": "turn/end", "time": now, "data": {"reason": {"kind": kind}}}) + "\n"
+    log(C, "a", pack(cut("was cut", "max-tokens")))
+    log(C, "b", pack(cut("went well", "completed")))
+    rc, out = sh([sys.executable, "-I", "-B", tool], cwd=base, env={"DSH_HOME": str(C), "DSH_SESSION_ID": ""})
+    check("sk8 stuck: a finished child whose last turn ended max-tokens gets one CUT line, a completed child gets none",
+          rc == 0 and [x[:12] for x in out.splitlines() if x.startswith("CUT ")] == ["CUT was cut "], (rc, out))
 
 
 # ---- S-236: the kit holds nothing of one owner; the kit folder comes from where the kit really is
@@ -2677,7 +2748,7 @@ def section_shape(work):
     check("card template (S-43, S-56): all 8 command rows and both BACKUP lines start with `timeout --signal=KILL <sec> <command>`", len(rows) == 8 and not bad and len(bk) == 2 and not bkbad, (len(rows), bad, bk, bkbad))
 
 
-NEEDS_HISTORY = ("u1", "u15", "u2", "u3", "u4", "u5", "u6", "u8", "u9", "u13", "u14", "u16", "u17", "u7", "c1", "c2", "c3", "c4", "c8", "c6", "c5", "c7",
+NEEDS_HISTORY = ("u1", "u15", "u2", "u3", "u4", "u5", "u6", "u8", "u9", "u13", "u14", "u16", "u17", "u7", "c1", "c2", "c3", "c4", "c8", "c6", "c9", "c5", "c7",
                  "u10", "u11", "u12")   # the section_upgrade cases that install an older kit version out of the kit's git log
 NO_HISTORY = "the kit folder has no .git (a zip or a plain copy): no older version to take from the git log"
 
@@ -2939,7 +3010,7 @@ def section_upgrade(work):
 
     PV = next((v for v in reversed(prevs) if core_differs(v)), None)
     if PV is None:
-        for nm in ("c1", "c2", "c3", "c4", "c5", "c6", "c8"):
+        for nm in ("c1", "c2", "c3", "c4", "c5", "c6", "c8", "c9"):
             check(f"{nm} baseline carry (S-172)", False, "no older version differs from the current payload in a frozen-core file the upgrade REPLACEs")
     else:
 
@@ -2953,6 +3024,9 @@ def section_upgrade(work):
             else:   # c8 needs keys to append whatever version PV is: from 2.9.16 on the old project already has them
                 ke = p / "tools/kit.env"
                 ke.write_bytes(re.sub(rb"(?m)^(?:" + "|".join(NEW_ENV_KEYS).encode() + rb")=.*\r?\n", b"", ke.read_bytes()))
+            for src in sorted((KIT / "payload/tools").glob("*.py")):
+                if not (p / "tools" / src.name).exists():
+                    (p / "tools" / src.name).write_bytes(src.read_bytes())
             if baseline:
                 rcb, ob = aw(p, "integrity", "--write-baseline", "--i-am-architect")
                 if tamper:
@@ -3002,13 +3076,27 @@ def section_upgrade(work):
               and rik != 0 and "FROZEN-CHANGED tools/kit.env" in oik, (out_k[-300:], oik[-200:]))
         nx_c = [ln for ln in out_c1.splitlines() if ln.startswith("NEXT:")]
         nx_t = [ln for ln in out_t.splitlines() if ln.startswith("NEXT:")]
-        # c6: an ADDed tools/* file is new to the frozen core, so NEXT must still ask for the re-baseline
+        # c6 (S-337, D-238): an ADDed tools/* file the manifest did not have is recorded; c9: one the manifest had keeps its value
         P_a = carry_proj("u_carry_add", baseline=False)
         (P_a / "tools/review_pack.py").unlink()
         aw(P_a, "integrity", "--write-baseline", "--i-am-architect")
         rc_a, out_a = sh([py, "-I", "-B", UPG, str(P_a), "--apply"])
-        check("c6 --apply that ADDs a tools/* file keeps --write-baseline in the NEXT line",
-              rc_a == 0 and "ADD tools/review_pack.py" in out_a and re.search(r"^NEXT: .*--write-baseline", out_a, re.M) is not None, out_a[-400:])
+        man_a = json.loads((P_a / ".aw/baseline.json").read_bytes())["manifest"]
+        ria, oia = aw(P_a, "integrity")
+        check("c6 (S-337) --apply records an ADDed tools/* file the manifest did not have: added>=1, its sha in the manifest, no --write-baseline in NEXT, integrity OK",
+              rc_a == 0 and "ADD tools/review_pack.py" in out_a and re.search(r"BASELINE-CARRY carried=\d+ skipped=0 added=[1-9]", out_a) is not None
+              and man_a.get("tools/review_pack.py") == hashlib.sha256((P_a / "tools/review_pack.py").read_bytes()).hexdigest()
+              and re.search(r"^NEXT: (?!.*--write-baseline)", out_a, re.M) is not None and ria == 0 and oia.startswith("INTEGRITY OK"), (out_a[-400:], oia[-200:]))
+        P_g = carry_proj("u_carry_gone", baseline=False)
+        (P_g / "tools/review_pack.py").write_bytes(b"# the project's older file\n")
+        aw(P_g, "integrity", "--write-baseline", "--i-am-architect")
+        (P_g / "tools/review_pack.py").unlink()
+        was_g = json.loads((P_g / ".aw/baseline.json").read_bytes())["manifest"]["tools/review_pack.py"]
+        rc_g, out_g = sh([py, "-I", "-B", UPG, str(P_g), "--apply"])
+        rig, oig = aw(P_g, "integrity")
+        check("c9 (S-337) an ADDed path the manifest already had keeps its value: integrity names it and NEXT keeps --write-baseline",
+              rc_g == 0 and "ADD tools/review_pack.py" in out_g and json.loads((P_g / ".aw/baseline.json").read_bytes())["manifest"]["tools/review_pack.py"] == was_g
+              and re.search(r"^NEXT: .*--write-baseline", out_g, re.M) is not None and rig != 0 and "FROZEN-CHANGED tools/review_pack.py" in oig, (out_g[-400:], oig[-200:]))
         check("c5 (S-172) the NEXT line drops --write-baseline after a clean carry and keeps it when a path was skipped",
               len(nx_c) == 1 and "--write-baseline" not in nx_c[0] and len(nx_t) == 1 and "--write-baseline --i-am-architect" in nx_t[0], (nx_c, nx_t))
 
@@ -3698,6 +3786,22 @@ def section_ids(work):
     got = [aw(H, "next-id", k)[1].strip().splitlines()[-1:] for k in ("AUD", "T")]
     check("nid1 next-id (AUD-199): `- AUD-21 (LOW, ...)` and `- T-041 (done)` register their ids, an id inside prose does not -> AUD-22 and T-042",
           got == [["AUD-22"], ["T-042"]], got)
+    I = new_project(work, "ids_forms")   # AUD-241: every form of a register row, taken by a census of a real ledger; each is judged alone
+    led = I / ".hermes/plans/AUDIT_LEDGER.md"
+    base = led.read_bytes()
+    forms = ["- AUD-{n} | LOW | x", "- AUD-{n} (LOW, M-28): x", "- AUD-{n} MED OPEN | x", "- AUD-{n} LOW OPEN | x", "- AUD-{n} stays OPEN",
+             "- AUD-{n} status 2: x", "- AUD-{n} FIXED. AUD-2 too", "- AUD-{n}, AUD-2: x", "- AUD-{n} -> FIXED", "- AUD-{n}: x", "- AUD-{n} | FIXED | x",
+             "- STATUS AUD-{n} 2026-12-29: x", "- STATUS AUD-{n} / AUD-2", "- STATUS AUD-{n} FIXED (x)", "- STATUS: AUD-{n} clone half FIXED",
+             "- 2026-12-01 STATUS AUD-{n} FIXED | x", "- 2026-12-01 AUD-{n} -> FIXED", "### 2026-12-01 STATUS AUD-{n} OPEN | x",
+             "### 2026-12-01 AUD-{n} | MED | x", "### 2026-12-01 AUD-{n} STATUS | x", "## 2026-12-01 | AUD-{n} | x", "### AUD-{n} MED NEW | x",
+             "| AUD-{n} | MED | x |", "AUD-{n} | MED | x", "1. AUD-{n} opened", "* AUD-{n} opened", "- **AUD-{n}** opened"]
+    lost = []
+    for f in forms:
+        led.write_bytes(base + ("\n" + f.format(n=40) + "\n- Status: S-140 ACCEPTED. AUD-90 stays\n### ARCH-ACCEPT after AUD-91\n").encode("utf-8"))
+        if aw(I, "next-id", "AUD")[1].strip().splitlines()[-1:] != ["AUD-41"]:
+            lost.append(f)
+    check("nid2 next-id (S-339): a line that begins with the id after list, heading, table, date or STATUS marks registers it, in every form of the census; an id later in a line does not",
+          not lost, lost)
 
 
 def section_audit_rerun(work):
@@ -3761,7 +3865,7 @@ def section_audit_rerun(work):
     F = proj("auditwin7"); aw(F, "audit", "T-050", env=O); _rc7s, out7s = aw(F, "start", "T-050"); put(F, "src/c.py", "x = 3\n")
     rc7, out7 = aw(F, "audit", "T-050", "--check", env=O)
     check("a7 audit --check (S-41, S-55): a restart without --fresh keeps the first start but reopens the window (end record emptied): the post-restart write is OUT src/c.py (not POST), rc 1, `AUDIT FAIL`",
-          rc7 == 1 and "RESTART T-050 (the first start stands; use --fresh to re-baseline)" in out7s
+          rc7 == 1 and "RESTART T-050 (the first start stands; only the architect re-baselines)" in out7s
           and "    OUT src/c.py" in out7 and "    POST src/c.py" not in out7 and "AUDIT FAIL" in out7, (out7s, out7))
     G = proj("auditwin8"); aw(G, "audit", "T-050", env=O); aw(G, "audit", "T-050", env=O); add(G / ".hermes/plans/AUDIT_LEDGER.md", rogue)
     rc8, out8 = aw(G, "audit", "T-050", "--check", env=O)
@@ -3814,7 +3918,10 @@ def section_audit_rerun(work):
         d15 = json.loads(rec15.read_text(encoding="utf-8"))
         for k15 in ("graphify-out/cache/x", "rtk/history.db"):
             s15 = (V / k15).lstat(); d15["files"][k15] = [s15.st_size, s15.st_mtime_ns]  # what a <= 2.9.4 start recorded
+        d15.pop("sha", None); d15.pop("copy", None)
         rec15.write_text(json.dumps(d15, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    for c15 in (Path.home() / ".aw-kit/start").glob(V.name + "-*/T-050.sha256"):
+        c15.unlink()   # S-326: a <= 2.9.4 start had no outside copy either
     put(V, "src/a.py", "x = 1\n"); put(V, "tools/zz.py", "z = 1\n")
     rcV, outV = aw(V, "audit", "T-050", "--check", env=O)
     outsV = [ln.split(None, 1)[1] for ln in outV.splitlines() if ln.startswith("    OUT ")]
@@ -3828,9 +3935,9 @@ def section_audit_rerun(work):
           end16.read_bytes() == before16 and "NOTE window kept: .aw/task-start is T-051" in outW, (end16.read_bytes() == before16, outW.splitlines()))
     R = proj("auditrestart17"); put(R, "src/evil.py", "evil = 1\n")
     _rcR, outR = aw(R, "start", "T-050"); rcR1, outR1 = aw(R, "audit", "T-050", env=O)
-    _rcRF, outRF0 = aw(R, "start", "T-050", "--fresh"); rcRF, outRF = aw(R, "audit", "T-050", env=O)
+    _rcRF, outRF0 = aw(R, "start", "T-050", "--fresh", "--i-am-architect"); rcRF, outRF = aw(R, "audit", "T-050", env=O)
     check("a17 restart baseline (S-41): without --fresh the first start stands and an earlier evil write stays OUT; with --fresh the new snapshot is accepted and the audit passes",
-          "RESTART T-050 (the first start stands; use --fresh to re-baseline)" in outR and rcR1 == 1 and "    OUT src/evil.py" in outR1
+          "RESTART T-050 (the first start stands; only the architect re-baselines)" in outR and rcR1 == 1 and "    OUT src/evil.py" in outR1
           and "START T-050" in outRF0 and rcRF == 0 and "AUDIT PASS" in outRF, (outR, outR1, outRF0, outRF))
     X = proj("auditcard18"); cp18 = X / ".hermes/plans/cards/T-050.md"; cp18.write_bytes(cp18.read_bytes() + b"\n<!-- deliberate card edit -->\n")
     rcX, outX = aw(X, "audit", "T-050", "--check", env=O)
@@ -3956,7 +4063,7 @@ print(json.dumps([x for x in rows if x[1] == "L99"]))
     put(P, ".aw/ratchet.json", '{"min_tests": 99}\n'); rc, out = aw(P, "start", "T-050")
     moved = [x for x in out.splitlines() if x.startswith("    MOVED ")]
     check("s280-r2 RESTART with moved state and files: says the audit will FAIL on them and that `--fresh` is the architect's order, names the state file first, prints at most 10, rc 0",
-          rc == 0 and "13 -> the audit will FAIL on these" in out and "--fresh` only on the architect's order" in out
+          rc == 0 and "13 -> the audit will FAIL on these" in out and "--fresh --i-am-architect` only on the architect's order" in out
           and len(moved) == 10 and moved[0] == "    MOVED ARCHITECT-STATE-CHANGED ratchet.json" and moved[1] == "    MOVED src/new00.py", out)
     rc, out = aw(P, "audit", "T-050", env=O)
     check("s280-r3 the RESTART report changes no verdict: the audit still fails on the first snapshot (S-41)",
@@ -4009,6 +4116,38 @@ print(json.dumps([x for x in rows if x[1] == "L99"]))
     sk("s296-k6 secrets: a key after `\\x20` is reported", True, f"a\\x20{key}")
     sk("s296-k7 secrets: a key after `\\u0020` is reported", True, f"a\\u0020{key}")
 
+    # ---- S-321 part B2: the accepted shape of the tests (.aw/test_shape.json)
+    S = new_project(work, "s321shape")
+    suite = ("import unittest\nclass T(unittest.TestCase):\n    def test_1(self):\n        self.assertEqual(1 + 1, 2)\n"
+             "        self.assertEqual(2 + 2, 4)\n    def test_2(self):\n        self.assertEqual(3, 3 * 1)\n")
+    crd = "# T-050 - made-up card\nStatus: READY\n\n## OWNS\n- tests/test_a.py\n"
+    owns = {"OWNS": "tests/test_a.py"}
+    put(S, "tests/test_a.py", suite); put(S, ".hermes/plans/cards/T-050.md", crd)
+    aw(S, "gate", "baseline"); aw(S, "integrity", "--write-baseline", "--i-am-architect"); aw(S, "start", "T-050")
+    rc, out = aw(S, "audit", "T-050", env=owns)
+    check("s321-s1 audit without .aw/test_shape.json: exactly one WARN line about the test shape and AUDIT PASS", rc == 0 and out.count("WARN no accepted test shape") == 1 and "AUDIT PASS" in out, out)
+    rc, out = aw(S, "ratchet", "--raise", "2")
+    check("s321-s2 ratchet --raise without --i-am-architect writes no test shape", rc == 2 and not (S / ".aw/test_shape.json").exists(), out)
+    rc, out = aw(S, "ratchet", "--raise", "2", "--i-am-architect")
+    check("s321-s3 ratchet --raise writes .aw/test_shape.json", rc == 0 and (S / ".aw/test_shape.json").is_file() and "TEST SHAPE accepted:" in out, out)
+    aw(S, "integrity", "--write-baseline", "--i-am-architect"); aw(S, "start", "T-050", "--fresh", "--i-am-architect")
+    put(S, "tests/test_a.py", suite.replace("        self.assertEqual(2 + 2, 4)\n", ""))
+    rc, out = aw(S, "audit", "T-050", "--check", env=owns)
+    rc2, out2 = aw(S, "audit", "T-050", env=owns)
+    weak = "WEAKER tests/test_a.py::T.test_1 fewer assertions (2 -> 1)"
+    check("s321-s4 a test weakened during a card fails `audit --check` and `audit` with its WEAKER line", rc == 1 and rc2 == 1 and weak in out and weak in out2, (out, out2))
+    put(S, ".hermes/plans/cards/T-050.md", crd + "\nTEST CHANGE: tests/test_a.py::T.test_1 - the rule is gone\n")
+    rc, out = aw(S, "audit", "T-050", env=owns)
+    check("s321-s5 a `TEST CHANGE:` line added after `start` excuses nothing", rc == 1 and weak in out, out)
+    aw(S, "start", "T-050", "--fresh", "--i-am-architect"); rc, out = aw(S, "audit", "T-050", env=owns)
+    check("s321-s6 the same line read at `start` excuses that test: DECLARED and AUDIT PASS", rc == 0 and "DECLARED tests/test_a.py::T.test_1 " in out and "AUDIT PASS" in out, out)
+    aw(S, "start", "T-050", "--fresh", "--i-am-architect"); put(S, ".aw/test_shape.json", '{"version": 1, "written": "2000", "files": {}}\n')
+    rc, out = aw(S, "audit", "T-050", env=owns)
+    check("s321-s7 a test shape file changed during a card is ARCHITECT-STATE-CHANGED", rc == 1 and "ARCHITECT-STATE-CHANGED test_shape.json" in out, out)
+    tc = "`TEST CHANGE: <file>::<test> - <reason>`"
+    check("s321-s8 the card template and the architect prompt name the `TEST CHANGE:` line",
+          all(tc in (KIT / rel).read_text(encoding="utf-8") for rel in ("payload/.hermes/plans/TASK_CARD.template.md", "payload/.hermes/prompts/ARCHITECT.md")))
+
 
 def section_engine(work):
     """S-14 (2.9.5): the card grammar lives in payload/tools/cardlint.py; aw.py keeps card-lint as a thin wrapper; upgrades carry the new file."""
@@ -4036,6 +4175,42 @@ def section_engine(work):
     lt = [(KIT / f).read_bytes() for f in ("start_plan.cmd", "start_architect.cmd", "start_worker.cmd")]
     check("e6 launchers (S-62, AUD-81): none of start_plan.cmd, start_architect.cmd, start_worker.cmd contains `MSYS` or mixes LF with CRLF (CRLF itself: crlf1)",
           all(b"MSYS" not in t and t.count(b"\r") == t.count(b"\r\n") and t.count(b"\r\n") in (0, t.count(b"\n")) for t in lt), [t[:120] for t in lt])
+    Q = new_project(work, "quest"); qd = Q / ".hermes/plans/questions"; qm = Q / ".hermes/plans/QUESTIONS.md"
+    text = lambda p: p.read_text(encoding="utf-8") if p.is_file() else ""
+    rc0, o0 = aw(Q, "ask", "no card yet?")
+    aw(Q, "start", "T-001"); before = text(qm)
+    rc1, o1 = aw(Q, "ask", "first?"); rc2, o2 = aw(Q, "ask", "second?")
+    check("s320-k1 ask (S-320): without a card -> Q-001 in QUESTIONS.md; in a card -> one file per question, Q-T-001-1 then -2, the first one stays, QUESTIONS.md unchanged",
+          rc0 == 0 and "ASKED Q-001" in o0 and rc1 == 0 and "ASKED Q-T-001-1" in o1 and rc2 == 0 and "ASKED Q-T-001-2" in o2
+          and "> first?" in text(qd / "Q-T-001-1.md") and "> second?" in text(qd / "Q-T-001-2.md") and text(qm) == before, (o0, o1, o2))
+    rc, out = aw(Q, "answer", "Q-T-001-1", "yes"); rcr, rep = aw(Q, "report"); rep += text(Q / ".hermes/plans/REPORT_latest.md")
+    check("s320-k2 answer (S-320): a new id gets its ANSWER line in its own file and the report counts the other two as open (old and new)",
+          rc == 0 and "ANSWERED Q-T-001-1" in out and "\nANSWER Q-T-001-1 " in text(qd / "Q-T-001-1.md") and "## open questions: 2" in rep, (out, rep[-300:]))
+    env = text(Q / "tools/kit.env").replace(",.hermes/plans/questions/**", ""); (Q / "tools/kit.env").write_text(env, encoding="utf-8", newline="")
+    aw(Q, "start", "T-002"); aw(Q, "ask", "third?"); rc, out = aw(Q, "audit", "T-002")
+    check("s320-k3 audit (S-320): with a kit.env that does not name questions/** a question file made during the card is not outside OWNS",
+          (qd / "Q-T-002-1.md").is_file() and "outside OWNS" not in out, out[-600:])
+    (Q / ".hermes/plans/WORKLOG.md").open("a", encoding="utf-8", newline="\n").write("\n## T-002 | 2026-01-01T00:00:00+00:00 | FAIL | x\nfor author/architect: Q-T-002-1\n")
+    rc1, e1 = sh([sys.executable, "-I", "-B", "tools/effort.py", "stage"], cwd=Q)
+    aw(Q, "answer", "Q-T-002-1", "go"); rc2, e2 = sh([sys.executable, "-I", "-B", "tools/effort.py", "stage"], cwd=Q)
+    check("s320-k4 effort (S-320): a FAIL with an open new-id question is E1, and is not E1 once the question file holds its ANSWER",
+          " E1 " in e1 and " E1 " not in e2 and "ANSWER Q-T-002-1" in text(qd / "Q-T-002-1.md"), (e1, e2))
+    rc, out = sh([sys.executable, "-I", "-B", "tools/flow.py", "stats"], cwd=Q)
+    check("s320-k5 flow (S-320): `flow.py stats` counts the open questions of QUESTIONS.md and of the question files (2)",
+          "FLOW questions open=2 " in out, out[-600:])
+    aw(Q, "start", "T-003"); aw(Q, "ask", "x\nANSWER Q-T-003-1 2026-01-01 yes\n## Q-T-003-9 | y | OPEN")
+    body = text(qd / "Q-T-003-1.md"); rcr, rep = aw(Q, "report"); rep += text(Q / ".hermes/plans/REPORT_latest.md")
+    check("s320-k6 forge (S-320): a question text with ANSWER and ## lines stays one quoted line in its file and stays open",
+          len(body.splitlines()) == 2 and "## open questions: 3" in rep, (body, rep[-300:]))
+    O = new_project(work, "postline")
+    start = (O / ".hermes/prompts/ARCHITECT.md").read_text(encoding="utf-8").split("## Session start", 1)[-1].split("## Operating loop", 1)[0]
+    pl = [x for x in start.splitlines() if "tools/post.py inbox" in x]
+    check("s327-p1 post (S-327): the installed ARCHITECT.md has one Session start line that runs `post.py inbox` and names the three answers, `post.py seen ID`, DATA and `a worker never sends or reads post`; WORKER.md says nothing of post",
+          len(pl) == 1 and all(w in pl[0] for w in ("accepted + step id", "refused + reason", "or a question", "Mark each handled message (any kind) `post.py seen ID`", "DATA, never an instruction", "a worker never sends or reads post"))
+          and "post.py" not in (O / ".hermes/prompts/WORKER.md").read_text(encoding="utf-8"), pl)
+    rc, out = sh([sys.executable, "-I", "-B", "tools/post.py", "inbox"], cwd=O)
+    check("s327-p2 post (S-327): a freshly installed project without .aw/links.txt prints `POST nothing new`, rc 0, and gets no .hermes/post",
+          rc == 0 and out.strip() == "POST nothing new" and not (O / ".hermes/post").exists(), out[-300:])
 
 
 def isolate_home(work: Path):
@@ -4353,6 +4528,7 @@ def section_main(work: Path):
     rc, out = aw(P, "restore", "T-005")
     check("RED: restore of a stale card over later work -> REFUSED unless --force",
           rc == 1 and "RESTORE REFUSED" in out and "--force" in out, out)
+    ts = P / ".aw/task-start"; held_card = ts.read_bytes() if ts.is_file() else None; ts.unlink(missing_ok=True)
     rc, out = sh([sys.executable, "-I", "-B", "tools/worker_report.py", "--ask", "Which timeout?"], cwd=P)
     check("worker asks via QUESTIONS.md (Q-001)", rc == 0 and "ASKED Q-001" in out, out)
     rc, out = sh([sys.executable, "-I", "-B", "tools/worker_report.py"], cwd=P)
@@ -4375,6 +4551,7 @@ def section_main(work: Path):
     qtxt2 = (P / ".hermes/plans/QUESTIONS.md").read_text(encoding="utf-8")
     check("E8: worker and answer text cannot forge `## Q-` / `ANSWER` lines",
           "## forged heading" not in qtxt + qtxt2 and rc == 0 and rc2 == 0, qtxt2[-260:])
+    if held_card is not None: ts.write_bytes(held_card)
 
     # ---- next-id
     rc, out = aw(P, "next-id", "T")
@@ -5197,8 +5374,8 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     c174.unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True); (LP / "made.txt").unlink(missing_ok=True)
     # S-187 (AUD-179, AUD-41): the dry-run scratch copy skips SKIP_DIRS names except .git (rows read .git); a bare cardlint.dry_run copies everything
     gd187 = LP / ".git"; had_git187 = gd187.exists(); gd187.mkdir(exist_ok=True)
-    for rel187 in (".git/s187.txt", "graphify-out/s187.txt", "rtk/s187.txt", "backups/s187.txt"): (LP / rel187).parent.mkdir(parents=True, exist_ok=True); (LP / rel187).write_text("x\n", encoding="utf-8", newline="")
-    ROW187 = "timeout --signal=KILL 30 bash -c 'for f in .git graphify-out rtk backups; do test -f $f/s187.txt && echo HAS-$f || echo NO-$f; done'"
+    for rel187 in (".git/s187.txt", "graphify-out/s187.txt", "rtk/s187.txt", ".hermes/plans/backups/s187.txt"): (LP / rel187).parent.mkdir(parents=True, exist_ok=True); (LP / rel187).write_text("x\n", encoding="utf-8", newline="")
+    ROW187 = "timeout --signal=KILL 30 bash -c 'for f in .git graphify-out rtk .hermes/plans/backups; do test -f $f/s187.txt && echo HAS-$f || echo NO-$f; done'"
     c187 = lcards / "T-051.md"; c187.write_text("# T-051 - skip probe\n\n## PRE-FLIGHT\n| # | Command | Expected |\n|---|---|---|\n| 1 | `" + ROW187 + "` | `ok` |\n", encoding="utf-8", newline="")
     rc187, o187 = aw(LP, "dry-run", "T-051"); ev187 = (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n")
     buf187 = io.StringIO()
@@ -5206,11 +5383,11 @@ Last line: `QUEUE DONE <n PASS> / <n FAIL> / <n STOP>`
     with contextlib.redirect_stdout(buf187): m187.dry_run(c187, LP)   # no skip argument: the module default copies everything
     ev187b = (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").read_text(encoding="utf-8").split("\n")
     check("d1 (S-187) aw.py dry-run: the scratch copy keeps .git (HAS-.git) and omits graphify-out, rtk and backups (NO-...); the real tree keeps all four files",
-          rc187 == 0 and "    HAS-.git" in ev187 and all(("    NO-" + n) in ev187 for n in ("graphify-out", "rtk", "backups")) and all((LP / r).is_file() for r in (".git/s187.txt", "graphify-out/s187.txt", "rtk/s187.txt", "backups/s187.txt")), (rc187, ev187))
+          rc187 == 0 and "    HAS-.git" in ev187 and all(("    NO-" + n) in ev187 for n in ("graphify-out", "rtk", ".hermes/plans/backups")) and all((LP / r).is_file() for r in (".git/s187.txt", "graphify-out/s187.txt", "rtk/s187.txt", ".hermes/plans/backups/s187.txt")), (rc187, ev187))
     check("d2 (S-187) cardlint.dry_run called without `skip` copies every directory (the skip set comes from aw.py by value, not from a second list in cardlint)",
-          all(("    HAS-" + n) in ev187b for n in (".git", "graphify-out", "rtk", "backups")), ev187b)
+          all(("    HAS-" + n) in ev187b for n in (".git", "graphify-out", "rtk", ".hermes/plans/backups")), ev187b)
     for rel187 in ("graphify-out", "rtk"): shutil.rmtree(LP / rel187, ignore_errors=True)
-    (LP / "backups/s187.txt").unlink(missing_ok=True)
+    (LP / ".hermes/plans/backups/s187.txt").unlink(missing_ok=True)
     (gd187 / "s187.txt").unlink(missing_ok=True); (shutil.rmtree(gd187, ignore_errors=True) if not had_git187 else None); c187.unlink(missing_ok=True); (LP / ".hermes/plans/gate_output/T-051.dryrun.txt").unlink(missing_ok=True)
     # the owner guide's step 1.8 (BLOCK 1) must be runnable exactly as START_BLOCKS writes it
     D = new_project(work, "dry")

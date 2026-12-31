@@ -64,8 +64,7 @@ python3 -I -B tools/aw.py doctor
 See: `DOCTOR PASS warn=<n> fail=0`. WARNs on a fresh install are not failures: `baseline` and `ratchet` go away with 1.5-1.6;
 `gitignore` when you create a `.gitignore` with `.env`, `backups/`, `kit_stage/` (the installer never touches yours); `wsl-bash`
 (Windows with WSL only) means a `bash` outside git-bash is WSL: replace `bash tools/gate.sh X` with
-`python3 -I -B tools/aw.py gate X` and `bash tools/re_audit.sh X` with `python3 -I -B tools/aw.py audit X` (the scripts only call these).
-`argv` (Windows): `bash` cuts calls over `max_ok`; `MAX_CALL` (`tools/kit.env`) may go up to it.
+`python3 -I -B tools/aw.py gate X` and `bash tools/re_audit.sh X` with `python3 -I -B tools/aw.py audit X`. `argv` (Windows only) is this computer's command length limit.
 Instead: any `DOCTOR FAIL <topic>: ...` -> fix exactly that topic before anything else (python, `PY`, `TEST_CMD`, kit
 files). `DOCTOR FAIL TEST_CMD: <prog> not found -> TEST_CMD will fail with exit=127` -> the project's test runner is not the one
 in `kit.env`.
@@ -131,7 +130,7 @@ protect.
 | # | You do | Where | What comes back |
 |---|---|---|---|
 | 1 | paste **BLOCK A** (architect audit session) | strong model | 3 bullets: MEASURED / UNMEASURED, paths written, ONE question |
-| 2 | answer the question | terminal | `ANSWERED Q-NNN` |
+| 2 | answer the question | terminal | `ANSWERED Q-T-003-1` |
 | 3 | paste **BLOCK Q** (the queue) | worker | exactly ONE line, or `QUEUE DONE ...` |
 | 4 | paste the worker's line into the architect | strong model | verified numbers, an `ARCH-ACCEPT` ledger row, the next block |
 | 5 | the architect raises the floor, once per accept | strong model | `RATCHET min_tests=<final>` from the queue's `Chain:` line |
@@ -155,16 +154,16 @@ and at the end of the run, as its last line:
 QUEUE DONE <n PASS> / <n FAIL> / <n STOP>
 ```
 A **FAIL** block is at most 20 lines: the failing command, its exit code, the last raw output lines, one question, then
-`ASKED Q-NNN`. A **STOP** is one line: `STOP: <key> missing in <path>. Need: <value>.` Those two are the system working,
+`ASKED Q-T-003-1`. A **STOP** is one line: `STOP: <key> missing in <path>. Need: <value>.` Those two are the system working,
 not failing.
 
 **Who raises the ratchet:** only the architect once per accept: after the whole queue PASSes, or a step without one, never mid-queue. Value: `final=` of `Chain:`, or one step's count. The worker never runs `--raise`. Mid-queue raise: a bug.
 
 Answering a worker question is the only command you type yourself:
 ```
-python3 -I -B tools/aw.py answer Q-001 "the answer, one sentence"
+python3 -I -B tools/aw.py answer Q-T-003-1 "the answer, one sentence"
 ```
-See `ANSWERED Q-001`. If the question is about domain content, money, keys or deleting data, the answer is yours, not the
+See `ANSWERED Q-T-003-1`. If the question is about domain content, money, keys or deleting data, the answer is yours, not the
 architect's; ask for options with their cost before you answer.
 
 ## 3. What to do when
@@ -173,8 +172,8 @@ Symptom cells quote the literal line the tool prints; the numbers inside them ar
 
 | Situation | Symptom you see | What to do |
 |---|---|---|
-| Worker failed a card | `FAIL T-003 at=step#4 exit=1`, <= 20 lines, `ASKED Q-004` | Give the block to the architect. It classifies: card bug, environment, real defect, or your decision. Never say "try again". |
-| Worker asked a question | `ASKED Q-005`, REPORT shows `open questions: 1` | Answer it (`answer Q-005 "..."`), or let the architect answer a technical one. Domain/money/legal = yours. |
+| Worker failed a card | `FAIL T-003 at=step#4 exit=1`, <= 20 lines, `ASKED Q-T-003-1` | Give the block to the architect. It classifies: card bug, environment, real defect, or your decision. Never say "try again". |
+| Worker asked a question | `ASKED Q-T-005-1`, REPORT shows `open questions: 1` | Answer it (`answer Q-T-005-1 "..."`), or let the architect answer a technical one. Domain/money/legal = yours. |
 | Gate fell below the floor | `GATE FAIL count=607 min=612 reason=count<612` | Tests disappeared. Do not lower the floor: the architect finds the diff and the test comes back. |
 | A file outside OWNS changed | `OWNS 2 outside OWNS`, `OUT <path>` | The card was overstepped. Restore (`restore T-003`), then the architect re-cuts the card or widens OWNS with a reason in the ledger. Live db file: `LIVE_FILES=data/x.db` in `tools/kit.env`, exact paths; audit prints `LIVE`. |
 | A frozen file changed | `FROZEN-CHANGED <path>` | If the card legitimately needed it: the architect re-baselines with `--allow <path>` and a ledger row. Otherwise restore it. |
@@ -204,15 +203,15 @@ of `bash tools/gate.sh X` and `aw.py audit X` instead of `bash tools/re_audit.sh
 | `python3 -I -B tools/aw.py backup T-003 src/a.py` | worker | a copy in `backups/T-003/`; refuses to overwrite |
 | `python3 -I -B tools/aw.py restore T-003` | worker, architect | puts the backups back; lists files the card created, never deletes |
 | `python3 -I -B tools/aw.py patch src/a.py old.txt new.txt` | worker | one exact replacement, or nothing (`PATCH REFUSED: OLD occurs 2 times`) |
-| `python3 -I -B tools/aw.py ask "one question"` | worker | appends `Q-NNN`, prints `ASKED Q-001` |
-| `python3 -I -B tools/aw.py answer Q-001 "text"` | you, architect | prints `ANSWERED Q-001` |
+| `python3 -I -B tools/aw.py ask "one question"` | worker | prints `ASKED Q-001`; in a card writes `questions/Q-T-003-1.md`, `ASKED Q-T-003-1` |
+| `python3 -I -B tools/aw.py answer Q-T-003-1 "text"` | you, architect | prints `ANSWERED Q-T-003-1` |
 | `python3 -I -B tools/aw.py next-id T` | worker, architect | the next free id: counts register rows, `# T-NNN` card titles and `backups/T-NNN`; prose is ignored |
 | `python3 -I -B tools/aw.py card-lint T-003` | architect, before dispatch | `CARD-LINT OK errors=0 warn=0` or the exact broken line |
 | `python3 -I -B tools/aw.py queue-check .hermes/plans/cards/QUEUE_2026-10-30.md` | architect | chain arithmetic, card files, OWNS overlap |
 | `python3 -I -B tools/aw.py modules` | architect | the module registry has no cycle and one owner per file |
-| `OWNS='a/*,b.py' python3 -I -B tools/aw.py audit T-003` | worker, architect | the same as `re_audit.sh` (it only calls this), minus bash; without `OWNS` every changed file shows as outside OWNS |
-| `python3 -I -B tools/worker_report.py` | worker, architect | same as `report`, without `aw.py` in the command |
-| `python3 -I -B tools/flow.py stats` (`progress`) | architect | read-only flow counts from STEPS.md, WORKLOG.md, QUESTIONS.md and AUDIT_LEDGER.md; a missing source prints `MISSING <metric>: <reason>` |
+| `OWNS='a/*,b.py' python3 -I -B tools/aw.py audit T-003` | worker, architect | `re_audit.sh` without bash; without `OWNS` every changed file is outside OWNS |
+| `python3 -I -B tools/worker_report.py` | worker, architect | same as `report` |
+| `python3 -I -B tools/flow.py stats` (`progress`) | architect | read-only flow counts from the registers; a missing source prints `MISSING <metric>: <reason>` |
 
 Exit codes everywhere: `0` ok, `1` a check failed, `2` usage or config error. Every error line names its fix.
 

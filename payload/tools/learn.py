@@ -50,7 +50,7 @@ try:
 except re.error:
     FAIL_RX = None
 LAW3 = re.compile(r"timeout\s+(--signal=\S+|-s\s+\S+)\s+\d+")
-SRC = [p for n in ("WORKLOG.md", "AUDIT_LEDGER.md", "ARCHITECT_FEEDBACK.md", "QUESTIONS.md") if (p := PL / n).exists()]
+SRC = [p for n in ("WORKLOG.md", "AUDIT_LEDGER.md", "ARCHITECT_FEEDBACK.md", "QUESTIONS.md") if (p := PL / n).exists()] + sorted((PL / "questions").glob("Q-*.md"))
 _GD = PL / "gate_output"
 def _red(p):
     return FAIL_RX and (lines(p) or [""])[0].startswith("$ ") and FAIL_RX.search(chr(10).join(lines(p)))

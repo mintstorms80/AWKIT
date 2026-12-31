@@ -46,6 +46,28 @@ if W.exists():
 W.mkdir(parents=True)
 atexit.register(lambda: shutil.rmtree(W, **{"onexc" if sys.version_info >= (3, 12) else "onerror": _rm}) if W.exists() else None)
 P = W / "p"
+GUIDES = ("GUIDE.bg.md", "GUIDE.en.md")
+# S-350: the one WARN a Windows computer may keep besides wsl-bash. `argv` is a measured limit of its shell, not of the project.
+# The kit has no default limit (MAX_CALL is unset in tools/kit.env), so the lower bound is 8000 characters: a shorter limit still fails.
+ARGV_MIN = 8000
+ARGV_FORM = re.compile(r"sentinel lost at (\d+) chars \(max_ok=(\d+)\) -> the Author/architect may set MAX_CALL<=max_ok in tools/kit\.env; cards over it lose their tail")
+ARGV_NAMED = {"GUIDE.bg.md": ("`argv` (само Windows)", "дължината на команда"), "GUIDE.en.md": ("`argv` (Windows only)", "command length limit")}
+
+
+def warns_ok(os_name, warns, argv_text, guides):
+    allowed = {"wsl-bash"}
+    m = ARGV_FORM.fullmatch(argv_text)
+    named = all(x in guides.get(g, "") for g in ARGV_NAMED for x in ARGV_NAMED[g])
+    if os_name == "nt" and m and int(m.group(2)) >= ARGV_MIN and named:
+        allowed.add("argv")
+    return set(warns) <= allowed
+
+
+# S-350: `doctor` reads the installed roles of the computer; the walk has its own set, in its own folder
+os.environ["CLAUDE_CONFIG_DIR"] = str(W / "roles_home")
+rc, out = run([PY, str(KIT / "install_roles.py"), "--target", "claude", "--home", str(W / "roles_home"), "--apply"], W)
+if rc != 0:
+    print("     (info) roles for the walk not installed: " + out.strip()[-200:])
 
 # ---- 1.2 install
 rc, out = run([PY, str(KIT / "init_project.py"), str(P), "--name", "Walk", "--lang", "bg", "--owner", "Owner"], W)
@@ -112,7 +134,9 @@ w(P / ".gitignore", ".env\nbackups/\nkit_stage/\n")
 rc, out = aw(P, "doctor")
 warns2 = re.findall(r"^DOCTOR WARN (\S+?):", out, re.M)
 claim("1.3 baseline+ratchet WARNs are gone after 1.5-1.6", "baseline" not in warns2 and "ratchet" not in warns2, warns2)
-claim("1.3 with .gitignore (.env, backups/, kit_stage/) the gitignore WARN is gone; only wsl-bash (Windows+WSL), argv (Windows) and roles (this machine's installed profiles) may remain", "gitignore" not in warns2 and set(warns2) <= {"wsl-bash", "argv", "roles"}, warns2)
+argv_text = dict(re.findall(r"^DOCTOR WARN (\S+?): (.*?)\s*$", out, re.M)).get("argv", "")
+guide_text = {g: (KIT / "docs" / g).read_text(encoding="utf-8") for g in GUIDES}
+claim("1.3 with .gitignore (.env, backups/, kit_stage/) the gitignore WARN is gone; only wsl-bash (Windows+WSL) and the argv limit the guides name (Windows) may remain", "gitignore" not in warns2 and warns_ok(os.name, warns2, argv_text, guide_text), (warns2, argv_text))
 
 card = ("# T-001 — touch a.py\nStatus: TODO | Lane: ROTE | Depends: - | Module: - | Author decisions needed: none\n\n## GOAL\nx\n\n## OWNS\n- src/a.py\n\n## READ-ONLY\n- docs/\n")
 w(P / ".hermes/plans/cards/T-001.md", card)
@@ -167,8 +191,17 @@ rc, out = aw(P, "audit")
 claim("3 stale WORKLOG: WARN WORKLOG older than newest gate_output (missing entry?)", "WARN WORKLOG older than newest gate_output (missing entry?)" in out, out)
 
 # ask / answer / report
+# S-350: card T-003 is started, so the id is Q-<card>-<n> (S-320); it is read from the ASKED line
 rc, out = aw(P, "ask", "which timeout?")
-claim("2 ask: ASKED Q-001", "ASKED Q-001" in out, out)
+m = re.search(r"^ASKED (Q-T-003-[1-9]\d*)\s*$", out, re.M)
+qid = m.group(1) if m else "Q-T-003-?"
+qfile = P / ".hermes/plans/questions" / (qid + ".md")
+claim("2 ask during card T-003: ASKED Q-T-003-<n>", rc == 0 and m, out)
+claim("2 ask during a card: the question is the file .hermes/plans/questions/Q-<card>-<n>.md", m and qfile.is_file() and "which timeout?" in qfile.read_text(encoding="utf-8"), out)
+for g in GUIDES:
+    missing = [x for x in ("ASKED Q-001", "ASKED " + qid, "answer " + qid, "ANSWERED " + qid, "questions/" + qid + ".md") if x not in guide_text[g]]
+    stale = re.findall(r"(?:answer|ANSWERED)\s+Q-(?:NNN|\d+)|ASKED\s+Q-(?:NNN|00[2-9])", guide_text[g])
+    claim("2 " + g + " shows the ids the kit prints, with and without a card", m and not missing and not stale, "missing=%s stale=%s" % (missing, stale))
 rc, out = aw(P, "report")
 rep = (P / ".hermes/plans/REPORT_latest.md").read_text(encoding="utf-8")
 claim("5 report: 'open questions: 1' and <= 60 lines", "open questions: 1" in rep and len(rep.splitlines()) <= 60, rep)
@@ -180,8 +213,8 @@ for pat, lab in ((r"kit=\S+ next-card-id=\S+ ratchet min_tests=\d+", "5 report r
                  (r"doctor: (PASS|FAIL) warn=\d+ fail=\d+", "5 report: doctor: PASS warn=<n> fail=<n>")):
     claim(lab, re.search(pat, rep), rep)
 claim("5 report row 3: 'queue: <file> <done>/<total> in WORKLOG, not done: <id>' exists only with a queue", True)
-rc, out = aw(P, "answer", "Q-001", "180000 ms")
-claim("2 answer: ANSWERED Q-001", "ANSWERED Q-001" in out, out)
+rc, out = aw(P, "answer", qid, "180000 ms")
+claim("2 answer during a card: ANSWERED Q-<card>-<n>, the ANSWER line is in the question file", m and rc == 0 and re.search(r"^ANSWERED " + re.escape(qid) + r"\s*$", out, re.M) and ("ANSWER " + qid + " ") in qfile.read_text(encoding="utf-8"), out)
 
 # restore
 aw(P, "start", "T-004")
@@ -204,6 +237,12 @@ F = W / "fresh"
 run([PY, str(KIT / "init_project.py"), str(F), "--name", "F"], W)
 rc, out = aw(F, "next-id", "T")
 claim("7 next-id on a fresh install = T-001 (guide says so)", out.strip() == "T-001", out)
+# S-350: the dry run of BLOCK 1 starts T-DRY1, which is no card id: the question goes to QUESTIONS.md
+aw(F, "start", "T-DRY1")
+rc, out = aw(F, "ask", "dry run?")
+claim("2 ask without a card (dry run): ASKED Q-001 in QUESTIONS.md", rc == 0 and re.search(r"^ASKED Q-001\s*$", out, re.M) and "## Q-001 |" in (F / ".hermes/plans/QUESTIONS.md").read_text(encoding="utf-8"), out)
+rc, out = aw(F, "answer", "Q-001", "yes")
+claim("2 answer without a card: ANSWERED Q-001", rc == 0 and re.search(r"^ANSWERED Q-001\s*$", out, re.M), out)
 
 # card-lint / queue-check / modules exist and speak
 rc, out = aw(P, "card-lint", "T-001")

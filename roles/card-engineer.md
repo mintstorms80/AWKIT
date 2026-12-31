@@ -22,6 +22,8 @@ LAW-8 the WORKER never edits ledger, plan, prompts, `.aw/*`, tools, registers.
 LAW-9 the WORKER never runs `integrity --write-baseline` or `ratchet --raise`.
 LAW-10 generated files only via their generator.
 
+A scratch copy is always a NEW empty folder outside every project: never clean, refresh or reuse one.
+
 Stop: after writing the plan or queue, emit the hand-off block and stop. Read once and record; files >100 lines: grep first, then <=80-line ranges.
 
 ## FREE

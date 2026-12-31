@@ -12,8 +12,9 @@ Profile names: PROFILE_* keys of tools/kit.env (the current folder's, else the k
 folder in DSH (Plugins > Add plugin). The DSH folder and its settings are never written. Child models come from
 DSH_MODEL_CARDS, DSH_MODEL_WORKER, DSH_MODEL_HELPER=<provider>/<model> in tools/kit.env; without one the child uses
 the model of the session that starts it. EFFORT_DEFAULT (card engineer) and EFFORT_WORKER go with such a model.
-The bundle also holds roles/aw-card-guard.mjs, mounted in the card engineer's preset only, and roles/stuck.py, which the
-conductor's preset names (roles/README.md).
+Every preset mounts roles/aw-delete-guard.mjs and then roles/aw-vault-hook.mjs, which runs roles/aw_vault.py. The bundle
+also holds roles/aw-card-guard.mjs, mounted in the card engineer's preset only, and roles/stuck.py, which the conductor's
+preset names (roles/README.md).
 """
 from __future__ import annotations
 import argparse
@@ -37,7 +38,13 @@ ROLES = {   # role: (kit.env key of its Hermes profile, default profile = what t
 MANIFEST = ".aw-roles.json"
 GUARD = "aw-card-guard.mjs"                         # DSH plugin of the card engineer
 STUCK = "stuck.py"                                  # which DSH child is silent: the conductor runs it
-EXTRA = {"card-guard": (GUARD, "card-engineer", "GUARD"), "stuck-tool": (STUCK, "conductor", "STUCK")}   # more files of the DSH bundle folder
+DELETE_GUARD = "aw-delete-guard.mjs"                # DSH plugin of every role: refuses a delete that can reach a project
+VAULT_HOOK = "aw-vault-hook.mjs"                    # DSH plugin of every role: a copy of the project before a command
+VAULT_TOOL = "aw_vault.py"                          # the copy tool the hook runs, from the same folder
+EXTRA = {   # more files of the DSH bundle folder: key: (file, role it comes with, "*" = every role, label)
+    "delete-hook": (DELETE_GUARD, "*", "DELETE-HOOK"), "vault-hook": (VAULT_HOOK, "*", "VAULT-HOOK"),
+    "vault-tool": (VAULT_TOOL, "*", "VAULT-TOOL"),
+    "card-guard": (GUARD, "card-engineer", "GUARD"), "stuck-tool": (STUCK, "conductor", "STUCK")}
 
 # ---- DeepSeek Harness: agent preset rows, written as JSON (which the YAML loader of DSH reads); JS marks a `!!js` value
 AGENT = "@deepseek-ai/dsh-"
@@ -117,8 +124,13 @@ def preset_patch(role: str, text: bytes, env: dict[str, str], home: Path) -> byt
         plugins.append(row("tool-ask-user", "tool-ask-user"))
     if todo:
         plugins.append(row("tool-todo", "tool-todo", {"allowParallelInProgress": True}))
+    def installed(name: str) -> str:
+        return Path(os.path.abspath(home / name)).as_posix()
+
+    plugins.append({"id": "aw-delete-guard", "name": installed(DELETE_GUARD)})   # the guard stands first
+    plugins.append({"id": "aw-vault-hook", "name": installed(VAULT_HOOK), "config": {"role": role}})
     if role == "card-engineer":   # no other role: the helper must run what the guard refuses
-        plugins.append({"id": "aw-card-guard", "name": Path(os.path.abspath(home / GUARD)).as_posix()})
+        plugins.append({"id": "aw-card-guard", "name": installed(GUARD)})
     preset = {"id": PREFIX + role, "name": "AW " + role.replace("-", " "), "description": ROLES[role][2], "order": order, "plugins": plugins}
     patch = [{"insert": [row("preset-" + PREFIX + role, "agent-preset", preset)]}]
     body = json.dumps(patch, ensure_ascii=False, indent=1)
@@ -194,7 +206,7 @@ def targets(target: str, home: Path) -> dict[str, tuple[Path, bytes]]:
             continue
         if target == "dsh":
             for extra, (name, owner, _) in EXTRA.items():
-                if owner == role:
+                if owner in (role, "*") and extra not in out:
                     source = KIT / "roles" / name
                     if not source.is_file():
                         die(f"{source} is missing -> the kit copy is incomplete")
@@ -287,7 +299,7 @@ def run(target: str, home: Path, only: str | None, apply: bool) -> bool:
     done = True
     for role, (state, note, path, want) in found.items():
         extra = EXTRA.get(role)      # a file that goes and is judged with its role
-        if only and only != (extra[1] if extra else role):
+        if only and (extra[1] if extra else role) not in (only, "*"):
             continue
         no_profile = target == "hermes" and not path.parent.is_dir()
         if apply and state in ("MISSING", "OUTDATED") and not no_profile:
@@ -337,14 +349,14 @@ def doctor_line(home: str | None) -> str:
         missing = [r for r, v in found.items() if v[0] == "MISSING"]
         outdated = [r for r, v in found.items() if v[0] == "OUTDATED"]
         own = [r for r, v in found.items() if v[0] == "CHANGED"]
-        score = len(missing) + len(outdated)
+        score = (len(missing), len(outdated))   # AUD-225: a host with every role, even old ones, is the one in use
         if best is None or score < best[0]:
             best = (score, target, missing, outdated, own)
     if best is None:
         return f"WARN no Hermes, Claude Code or DSH folder found -> the texts: {command} print"
     score, target, missing, outdated, own = best
     mine = f" (your own text kept: {', '.join(own)})" if own else ""
-    if not score:
+    if not any(score):
         loaded = "; preset files only, whether DSH loaded them is not checked" if target == "dsh" else ""
         return f"OK {target}: all five roles installed{mine}{loaded}"
     parts = [f"{label} {', '.join(rs)}" for label, rs in (("missing", missing), ("outdated", outdated)) if rs]

@@ -69,7 +69,7 @@ NEVER_OWN = ["tools/aw.py", "tools/gate.sh", "tools/re_audit.sh", "tools/worker_
              ".hermes/plans/METRICS.md", ".hermes/plans/DECISIONS.md", ".hermes/plans/cards/*", ".env", ".env.*", "*.pem", "*.key", "id_rsa*",
              "auth.json", "credentials.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock", "uv.lock", "poetry.lock"]
 FROZEN_CLASS = ["tools/*"]
-DEFAULT_ALWAYS = ".hermes/plans/WORKLOG.md,.hermes/plans/gate_output/**,.hermes/plans/backups/**,.hermes/plans/REPORT_latest.md,.hermes/plans/QUESTIONS.md,.aw/task-start"
+DEFAULT_ALWAYS = ".hermes/plans/WORKLOG.md,.hermes/plans/gate_output/**,.hermes/plans/backups/**,.hermes/plans/REPORT_latest.md,.hermes/plans/QUESTIONS.md,.hermes/plans/questions/**,.aw/task-start"
 FAMILY = [
     ("L20", "E", "exp", "RCS", None, r"~\s*\d|\u2248|\b(?:about|approx\w*|roughly|around|circa)\b\s+~?\d|\d\s*(?:\+/-|\u00b1)", "approximate number in an expected output -> measure it or write UNMEASURED"),
     ("L20", "W", "prose", "RCS", None, r"~\s*\d|\u2248|\b(?:about|approx\w*|roughly|around|circa)\b\s+~?\d|\d\s*(?:\+/-|\u00b1)", "approximate number -> exact or UNMEASURED"),
@@ -206,7 +206,11 @@ def dry_run(card: Path, root: Path, skip=()) -> int:
     if stale: lines += [f"DRY-RUN STALE n={len(stale)}"] + ["    " + n for n in stale[:5]]
     try:
         if tmp.resolve().is_relative_to(root.resolve()): print("DRY-RUN ERROR temp dir inside the tree"); return 1
-        shutil.copytree(root, tmp / "tree", symlinks=True, ignore=shutil.ignore_patterns(*sorted(set(skip) - {".git"})) if set(skip) - {".git"} else None)   # S-187 (AUD-179): .git stays (rows read it)
+        names = set(skip) - {".git"}   # S-187 (AUD-179): .git stays (rows read it)
+        def left_out(folder, found):   # S-340 (AUD-243): of the `backups` folders only .hermes/plans/backups of this project
+            own = os.path.relpath(folder, root).replace(os.sep, "/") == ".hermes/plans"
+            return {n for n in found if n in names and (own or n != "backups")}
+        shutil.copytree(root, tmp / "tree", symlinks=True, ignore=left_out)
         for k, (sec, ln, text) in enumerate(us, 1):
             h = f"ROW {k} {sec}:{ln} sha={hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"; why = None if "timeout --signal=KILL" in text else "no-timeout"
             if not why and DRY_ABS.search(text): why = "abs-path"
@@ -557,6 +561,12 @@ def lint_card(path: Path, floor: int, always: list, ctx: dict) -> list:
             for k, (_s, i, t) in enumerate(dry_units(d), 1):
                 s = took.get(str(k), "0"); kill = sum(map(int, re.findall(r"timeout --signal=KILL (\d+)", t)))
                 if kill and 4 * float(s) > 3 * kill: add("WARN" if re.search(WHOLE_RUN, t) else "ERROR", "L63", i, f"row took {s} s in the dry run under KILL {kill}, over 3/4 -> split the row, or repeat the dry run when no other suite runs")
+    t64 = Path(ctx["root"]) / ".hermes/plans/TASK_CARD.template.md" if ctx.get("root") else None   # L64 (S-324) asks only where the project's own template names the line
+    if d["status"] in ("TODO", "READY", "RUNNING") and t64 and t64.is_file() and "RED EXPECT:" in rtext(t64):
+        named = any(x.startswith("RED EXPECT:") and x[11:].strip() and not d["infence"][i] and not dr[0] <= i < dr[1] for i, x in enumerate(L, 1))
+        red64 = rf"(?:>>?|\btee(?:\s+-a)?)\s*[\"']?(?:\S*/)?gate_output/{re.escape(d['id'] or path.stem)}\.red\.txt"
+        hit = next((i for i, c in cmds if re.search(red64, c)), None)
+        if hit and not named: add("WARN", "L64", hit, "the card writes a red file and has no `RED EXPECT: <text>` line -> add the text the RED run must fail with")
     return sorted(set(out), key=lambda x: (x[2], x[1], x[0], x[3]))
 def _owns_cell(v: str) -> list:
     return [x.strip().strip("`") for x in v.split(",") if x.strip().strip("`")]

@@ -14,6 +14,7 @@ import os
 import re
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import questions  # python -I
 
 ROOT = Path(__file__).resolve().parents[1]; PL = ROOT / ".hermes/plans"
 LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"); ID = r"(?:T|CHK|SPEC)-\d{3,5}"
@@ -54,7 +55,7 @@ def facts(t):   # (lane, status, STEPS rows, OWNS lines, fenced bytes outside DR
 def open_fail():   # the newest WORKLOG entry is a FAIL and the question it filed (if any) has no ANSWER line yet
     t = rd(PL / "WORKLOG.md"); hs = list(re.finditer(rf"(?m)^## ({ID}) \| [^|\n]*\| (PASS|FAIL) \|.*$", t))
     if not hs or hs[-1].group(2) != "FAIL": return None
-    qs = re.findall(r"\bQ-\d{3,4}\b", t[hs[-1].end():]); answered = set(re.findall(r"(?m)^ANSWER (Q-\d{3,4})\b", rd(PL / "QUESTIONS.md")))
+    qs = re.findall(rf"\b{questions.ID}(?!\w)", t[hs[-1].end():]); answered = set(re.findall(rf"(?m)^ANSWER ({questions.ID})(?![\w-])", questions.read_all(PL) or ""))
     return hs[-1].group(1) if not qs or any(q not in answered for q in qs) else None
 def judge_stage(lo, hi):
     cards = [p for p in (PL / "cards").glob("*.md") if re.fullmatch(rf"{ID}\.md", p.name)]

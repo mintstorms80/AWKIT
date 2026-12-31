@@ -2,12 +2,14 @@
 """upgrade_project.py - upgrade an existing awkit install from its older kit version to this kit's payload (stdlib only).
   python3 upgrade_project.py TARGET_DIR [--apply]
 Dry-run by default (writes nothing); --apply backs up every replaced file and tools/kit.env into
-.hermes/plans/backups/KIT-<old>-<date>.zip first, preserves each file's line endings, never touches STATE files (one exception, D-121: .aw/baseline.json carries the new sha of each pristine REPLACEd path) or LOCAL engine edits
+.hermes/plans/backups/KIT-<old>-<date>.zip first, preserves each file's line endings, never touches STATE files (one exception, D-121 and D-238: .aw/baseline.json carries the new sha of each pristine REPLACEd path and of each ADDed frozen path it did not have) or LOCAL engine edits
 (stages the new copy into kit_stage/<path> instead), adds missing keys to tools/kit.env without changing existing lines, and writes
 .aw/KIT_VERSION LAST. Exit 0 ok, 2 REFUSED."""
 from __future__ import annotations
 
 import argparse
+import ast
+import fnmatch
 import hashlib
 import io
 import json
@@ -275,14 +277,14 @@ def upgrade(target: Path, apply: bool = False) -> int:
     n_loc = sum(x[0] == "LOCAL" for x in actions)
     n_key = len(missing_kv)
     bl_path = target / ".aw/baseline.json"
-    bl_new, carried, skipped, mkeys = carry_baseline(target, actions)
+    proj_crlf = b"\r\n" in ke_raw or b"\r\n" in arch_dst
+    bl_new, carried, skipped, added, mkeys = carry_baseline(target, actions, proj_crlf)
 
     if not apply:
         print(f"KIT-UPGRADE PLAN from={old_v} to={new_v} replace={n_rep} add={n_add} local={n_loc} keys={n_key}")
-        print(f"BASELINE-CARRY would-carry={len(carried)} skipped={len(skipped)}")
+        print(f"BASELINE-CARRY would-carry={len(carried)} skipped={len(skipped)} added={len(added)}")
         return 0
 
-    proj_crlf = b"\r\n" in ke_raw or b"\r\n" in arch_dst
     bdir = target / ".hermes/plans/backups"
     bdir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y-%m-%d")
@@ -299,7 +301,7 @@ def upgrade(target: Path, apply: bool = False) -> int:
                     zf.writestr(rel, (target / rel).read_bytes())
             if n_key and ke_dst.is_file():
                 zf.writestr("tools/kit.env", ke_raw)
-            if bl_new is not None and carried:
+            if bl_new is not None and (carried or added):
                 zf.writestr(".aw/baseline.json", bl_path.read_bytes())
 
     if n_key and ke_dst.is_file():
@@ -324,32 +326,42 @@ def upgrade(target: Path, apply: bool = False) -> int:
         if (dst.suffix in (".sh", ".py") and "tools" in Path(rel).parts) or rel in ("tools/gate.sh", "tools/re_audit.sh"):
             dst.chmod(dst.stat().st_mode | stat.S_IXUSR)
 
-    if bl_new is not None and carried:
+    if bl_new is not None and (carried or added):
         bl_path.write_bytes(bl_new)
-    print(f"BASELINE-CARRY carried={len(carried)} skipped={len(skipped)}" + "".join(f" {x}" for x in skipped))
+    print(f"BASELINE-CARRY carried={len(carried)} skipped={len(skipped)}" + "".join(f" {x}" for x in skipped) + f" added={len(added)}")
 
     zrel = zpath.relative_to(target).as_posix() if zpath.exists() else "none"
     print(f"KIT-UPGRADE DONE from={old_v} to={new_v} replace={n_rep} add={n_add} local={n_loc} keys={n_key} backup={zrel}")
-    wb = "" if bl_new is not None and not (skipped or (n_key and "tools/kit.env" in mkeys) or any(k == "ADD" and (r in mkeys or r.startswith(("tools/", ".hermes/prompts/", ".aw/checks.d/"))) for k, r, _ in actions)) else "python3 -I -B tools/aw.py integrity --write-baseline --i-am-architect  ->  "
+    wb = "" if bl_new is not None and not (skipped or (n_key and "tools/kit.env" in mkeys) or any(k == "ADD" and r not in added and (r in mkeys or r.startswith(("tools/", ".hermes/prompts/", ".aw/checks.d/"))) for k, r, _ in actions)) else "python3 -I -B tools/aw.py integrity --write-baseline --i-am-architect  ->  "
     print(f"NEXT: {wb}python3 -I -B tools/aw.py integrity  ->  python3 -I -B tools/aw.py doctor  ->  git config core.hooksPath .githooks")
     print(f"LEDGER: ### {stamp} ARCH-UPGRADE kit {old_v} -> {new_v} | replace={n_rep} add={n_add} local={n_loc} keys={n_key} backup={zrel} | UNMEASURED: none")
     return 0
 
 
-def carry_baseline(target: Path, actions: list) -> tuple:
-    """D-121: (new baseline bytes | None, carried rels, skipped rels, manifest keys). A REPLACEd path whose manifest value equals the sha of the bytes
-    on disk now gets the sha of the bytes --apply will write; any other manifest value stays (a tampered file is still FROZEN-CHANGED)."""
+def frozen_globs(target: Path) -> list[str]:
+    """What `aw.py integrity` keeps in the manifest after the upgrade: CORE of the payload's aw.py plus the project's .aw/frozen.txt."""
+    core = re.search(r"^CORE = (\([^)]*\))", (PAYLOAD / "tools/aw.py").read_text(encoding="utf-8"), re.M)
+    fz = target / ".aw/frozen.txt"
+    own = fz.read_text(encoding="utf-8-sig", errors="replace").splitlines() if fz.is_file() else []
+    return list(ast.literal_eval(core.group(1))) + [x.strip() for x in own if x.strip() and not x.lstrip().startswith("#")]
+
+
+def carry_baseline(target: Path, actions: list, crlf: bool) -> tuple:
+    """D-121, D-238: (new baseline bytes | None, carried rels, skipped rels, added rels, manifest keys). A REPLACEd path whose manifest value equals
+    the sha of the bytes on disk now gets the sha of the bytes --apply will write; any other manifest value stays (a tampered file is still
+    FROZEN-CHANGED). An ADDed path (it was not in the project) that the manifest does not have and `integrity` will look at gets a new entry with the
+    sha of the bytes --apply will write. A path the manifest has, or a file the project had, is never added."""
     bl = target / ".aw/baseline.json"
     if not bl.is_file():
-        return None, [], [], set()
+        return None, [], [], [], set()
     raw = bl.read_bytes()
     try:
         man = json.loads(raw).get("manifest")
         ok = json.loads(raw).get("version", 0) >= 2 and isinstance(man, dict)
     except (ValueError, AttributeError, TypeError):
-        return None, [], [], set()
+        return None, [], [], [], set()
     if not ok:
-        return None, [], [], set()
+        return None, [], [], [], set()
     txt, carried, skipped = raw.decode("utf-8"), [], []
     for kind, rel, new_lf in actions:
         if kind != "REPLACE" or rel not in man:
@@ -362,7 +374,15 @@ def carry_baseline(target: Path, actions: list) -> tuple:
             carried.append(rel)
         else:
             skipped.append(rel)
-    return txt.encode("utf-8"), carried, skipped, set(man)
+    globs = frozen_globs(target)
+    new_files = [(rel, new_lf) for kind, rel, new_lf in actions
+                 if kind == "ADD" and rel not in man and any(fnmatch.fnmatch(rel, g) for g in globs)]
+    for rel, new_lf in reversed(new_files):   # each goes right after `"manifest": {`; every other byte stays
+        m = re.search(r'"manifest"\s*:\s*\{(\s*)', txt)
+        sha = hashlib.sha256(new_lf.replace(b"\n", b"\r\n" if crlf else b"\n")).hexdigest()
+        tail = txt[m.end():]
+        txt = txt[:m.end()] + json.dumps(rel, ensure_ascii=False) + f': "{sha}"' + ("" if tail.startswith("}") else "," + m.group(1)) + tail
+    return txt.encode("utf-8"), carried, skipped, [rel for rel, _ in new_files], set(man)
 
 
 def main(argv=None) -> int:

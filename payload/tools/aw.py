@@ -8,11 +8,12 @@
   ratchet [--raise N --i-am-architect] test-count floor: only rises; a lowered file is reported as RATCHET-LOWERED
   doctor                              read-only environment/kit health: python, PY, TEST_CMD, PYTHONPATH, bash/WSL, LF, git
   start T-NNN                         begin a card: state fingerprint + file snapshot (OWNS + tripwire baseline)
+  after-timeout T-NNN                 read-only: OWNS files changed since start -> DONE NOTHING | PARTLY | UNKNOWN
   restore T-NNN [--dry-run] [--force] copy backups/T-NNN/** back over the originals; never deletes, lists NEW files
   backup T-NNN path [path..]          copy files to .hermes/plans/backups/T-NNN/ (refuses to overwrite)
   patch FILE OLD.txt NEW.txt          assert-once replace: OLD must occur exactly once; keeps each line's ending
   report                              .hermes/plans/REPORT_latest.md (<=60 lines): kit, next id, queue, doctor
-  ask "text"                          append Q-NNN to QUESTIONS.md (worker channel; cannot forge ANSWER/## lines)
+  ask "text"                          one question: questions/Q-<card>-n.md in a card, else Q-NNN in QUESTIONS.md (cannot forge ANSWER/## lines)
   answer Q-NNN "text"                 append the author/architect answer line
   next-id [T|CHK|SPEC|AUD|F|P|Q|D|M|W|PH]   next free id from the union of every register, card and gate output
   card-lint CARD|ID [--strict]        card check, a SUBSET of docs/CARD_LINT_RULES.md (docs/HONEST_LIMITS.md); last line CARD-LINT OK|FAIL
@@ -20,7 +21,6 @@
   queue-check QUEUE.md                Chain line grammar + card files + ran= arithmetic + OWNS overlap
   modules                             validate the MODULES.md registry: ids, deps, cycles, waves, one owner per file
   improve                             read-only self-improve check: open/ignored F-NNN, repeated topics, proposals not VERIFIED
-
 Exit codes: 0 ok, 1 check failed, 2 usage/config error. Every error names its fix.
 Secrets: findings print FILE:LINE and the rule name, NEVER the matched text.
 """
@@ -45,7 +45,7 @@ MAX_SCAN = 2_000_000
 CORE = ("tools/*", ".aw/frozen.txt", ".aw/secrets_allow.txt", ".aw/checks.d/**", ".hermes/prompts/*",
         "AGENTS.md", ".hermes/plans/TASK_CARD.template.md")
 # E4: state files whose fingerprint `start` records and `audit T-NNN` re-checks (LAW-9).
-STATE = ("ratchet.json", "baseline.json", "frozen.txt", "secrets_allow.txt"); ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,39}$")
+STATE = ("ratchet.json", "baseline.json", "frozen.txt", "secrets_allow.txt", "test_shape.json"); ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,39}$")
 def _clean_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 def die(msg: str, code: int = 2) -> None:
@@ -71,7 +71,7 @@ def cfg() -> dict[str, str]:
             except ValueError: die(f"tools/kit.env: {k}={c[k]!r} is not an integer -> fix it (e.g. {k}=900)", 2)
     for k, dflt in (("COUNT_REGEX", r"(\d+) passed"), ("FAIL_REGEX", r"$^")):
         try: rx = re.compile(c.get(k) or dflt)
-        except re.error as e: die(f"tools/kit.env: {k} is not a valid regex ({e}) -> fix it, e.g. COUNT_REGEX=(\\d+) passed", 2)
+        except re.error as e: die(f"GATE FAIL reason=bad-{k}\ntools/kit.env: {k} is not a valid regex ({e}) -> fix it, e.g. COUNT_REGEX=(\\d+) passed", 2)
         if k == "COUNT_REGEX" and rx.groups < 1: die("tools/kit.env: COUNT_REGEX needs one capture group -> e.g. COUNT_REGEX=(\\d+) passed", 2)
     return c
 def sha(b: bytes) -> str:
@@ -80,6 +80,7 @@ def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I does not put the script dir on sys.path (S-14: the card grammar is tools/cardlint.py)
 from cardlint import rtext, matches, find_bash, card_owns, card_path, parse_card, lint_card, dry_run, DEFAULT_ALWAYS, _cells, _sec_lines, _overlap, _owns_cell
+import questions; import testshape; import redproof  # S-321: the accepted shape of the tests; S-324: the RED proof
 
 
 def _fresh(p: Path) -> None:
@@ -164,15 +165,13 @@ def run_gate(label: str | None, c: dict[str, str]) -> tuple[bool, str, int, int]
     cwd = ROOT / c.get("TEST_DIR", ".")
     if not cwd.is_dir(): die(f"TEST_DIR={c.get('TEST_DIR')!r} is not a directory under {ROOT} -> fix tools/kit.env", 2)
     try:
-        r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=to_int(c.get("TIMEOUT_S", "900")), env=_clean_env())
-        out, code = (r.stdout or "") + (r.stderr or ""), r.returncode
+        out, code = testshape.suite_run(cmd, cwd, to_int(c.get("TIMEOUT_S", "900")), _clean_env())   # S-323: the limit ends the tree
     except subprocess.TimeoutExpired: out, code = "TIMEOUT", 124
     except OSError as e: out, code = f"cannot run TEST_CMD: {e}", 127
     floor, _ = floor_now(); count = 0
     try:
-        ms = re.findall(c.get("COUNT_REGEX") or r"(\d+) passed", out)
-        if ms: m0 = ms[-1]; count = to_int(m0 if isinstance(m0, str) else m0[0])
+        ms = list(re.finditer(c.get("COUNT_REGEX") or r"(\d+) passed", out))
+        if ms and not re.search(r"(?<!\w)-\Z", out[:ms[-1].start(1)]): count = to_int(ms[-1][1])   # S-323: `-5 passed` counts nothing
     except (ValueError, IndexError, re.error): count = 0
     try: red = bool(re.search(c.get("FAIL_REGEX") or r"$^", out))
     except re.error: red = False
@@ -181,8 +180,8 @@ def run_gate(label: str | None, c: dict[str, str]) -> tuple[bool, str, int, int]
     if red: reasons.append("failure-pattern")
     if count == 0: reasons.append("no-count-parsed")
     elif count < floor: reasons.append(f"count<{floor}")
-    ok = not reasons; tail = "\n".join(out.strip().splitlines()[-20:]); f = gate_file(label); f.parent.mkdir(parents=True, exist_ok=True)
-    write_utf8(f, f"$ {cmd}\n(cwd={c.get('TEST_DIR', '.')}) {now()}\n{tail}\n")
+    sk = testshape.skips(out, AW / "test_shape.json", count, reasons); ok = not reasons; tail = "\n".join(out.strip().splitlines()[-20:]); f = gate_file(label); f.parent.mkdir(parents=True, exist_ok=True)
+    write_utf8(f, f"$ {cmd}\n(cwd={c.get('TEST_DIR', '.')}) {now()}\n{testshape.state(ROOT, AW / 'test_shape.json')}\n{sk}\n{tail}\n")  # S-322, S-340
     if not ok:   # S-90: every red run keeps its own copy in gate_output/fail/ (never beside <name>.txt: flow.py/learn.py glob gate_output/*.txt)
         fd = f.parent / "fail"; fd.mkdir(exist_ok=True); b0 = f"{f.stem}.{time.strftime('%Y%m%dT%H%M%S')}"
         for k in range(1, 10000):
@@ -194,7 +193,7 @@ def run_gate(label: str | None, c: dict[str, str]) -> tuple[bool, str, int, int]
     return ok, line, count, floor
 def cmd_gate(pos, fl, kv) -> int:
     if len(pos) > 1: die("usage: aw.py gate [label] -> the label names gate_output/<label>.txt", 2)
-    label = pos[0] if pos else None; ok, line, _, _ = run_gate(label, cfg()); print(line)
+    label = pos[0] if pos else None; ok, line, _, _ = run_gate(label, cfg()); print(line + testshape.shown(gate_file(label)))
     if not ok:
         gf = gate_file(label)
         tail = rtext(gf).splitlines()[-20:] if gf.is_file() else ["(no gate file)"]
@@ -208,6 +207,7 @@ def cmd_ratchet(pos, fl, kv) -> int:
         try: n = int(kv["--raise"])
         except ValueError: die(f"--raise needs an integer, got {kv['--raise']!r} -> e.g. ratchet --raise 602 --i-am-architect", 2)
         if n < cur: die(f"REFUSED: floor only rises ({cur} -> {n}) -> to lower it, delete .aw/baseline.json first (architect act, logged)", 1)
+        jsave(AW / "test_shape.json", testshape.accepted(ROOT, now(), AW / "test_shape.json", PLANS / "gate_output", n))  # S-321: the raise accepts the tests as they stand, an equal floor too
         jsave(p, {"min_tests": n}); base = jload(AW / "baseline.json", {})
         if to_int(base.get("version", 1)) >= 2:  # E5: the shadow floor follows the architect, never falls below the raise
             base["floor"] = max(to_int(base.get("floor", 0)), n); jsave(AW / "baseline.json", base)
@@ -370,17 +370,17 @@ def card_rec(tid: str, end: bool = False) -> dict:
     return r if isinstance(r, dict) else {}
 def end_rec_write(tid: str) -> None:  # the window end: written FIRST by a non-check audit, before its own gate run and RE-AUDIT append
     lp = PLANS / "AUDIT_LEDGER.md"; lb = lp.read_bytes() if lp.is_file() else b""; TSD.mkdir(parents=True, exist_ok=True)
-    jsave(TSD / f"{tid}.end.json", {"version": 1, "task": tid, "files": snap(), "state": state_now(), "baseline_log": baseline_log_size(),
+    jsave(TSD / f"{tid}.end.json", {"version": 1, "task": tid, "files": snap(), "sha": questions.rehash(sys.modules[__name__], card_rec(tid).get("sha")), "state": state_now(), "baseline_log": baseline_log_size(),
                                     "start_t0": card_rec(tid).get("t0"), "ledger_sha": sha(lb)})
 def changed_since_start(rec: dict, cur: dict | None = None):
     old = rec.get("files")
     if rec.get("version") != 2 or not isinstance(old, dict): return None
     old = {k: v for k, v in old.items() if not any(k.startswith(prefix) for prefix in SNAP_SKIP_ROOT)}
-    cur = snap() if cur is None else cur; changed = [k for k, v in cur.items() if old.get(k) != v]; deleted = [k for k in old if k not in cur]; return changed, deleted
+    end = None if cur is None else rec.get("end_sha"); cur = snap() if cur is None else cur; changed = [k for k, v in cur.items() if old.get(k) != v]; changed += [k for k in questions.other_bytes(sys.modules[__name__], rec, cur, end) if k not in changed]; deleted = [k for k in old if k not in cur]; return changed, deleted
 def owns_check(owns: list[str], c: dict[str, str], rec: dict | None = None, cur: dict | None = None) -> tuple[str, list[str]]:
     rec = start_rec() if rec is None else rec
     if not rec: return "UNMEASURED (no .aw/task-start: run `aw.py start T-NNN` first)", []
-    allowed = owns + [x for x in c.get("ALWAYS_OWNED", "").split(",") if x]; got = changed_since_start(rec, cur); live = live_files(c)[0]
+    allowed = owns + [x for x in c.get("ALWAYS_OWNED", "").split(",") if x] + [questions.OWNED]; got = changed_since_start(rec, cur); live = live_files(c)[0]
     if got is None:  # legacy v1 marker: mtime only, deletions invisible
         t0 = rec.get("t0") or 0; ch = [rel for p, rel in files() if rel != ".aw/task-start" and p.stat().st_mtime > t0 + 0.01]
         out = [f for f in ch if not matches(f, allowed) and not f.startswith(".aw/") and f not in live]
@@ -437,7 +437,7 @@ def own_blocks(raw: bytes, s0: int, s1: int, task: str, st: dict) -> bool:
     return seen and pos == s1
 def own_reaudit(tl: str, task: str) -> bool:  # S-36: legacy fallback only
     hd = re.compile(r"### RE-AUDIT .+ after " + re.escape(task)); ls = [x for x in tl.splitlines() if x.strip()]
-    return bool(ls) and bool(hd.fullmatch(ls[0])) and all(hd.fullmatch(x) if x.startswith("#") else x.startswith(("- GATE ", "- INTEGRITY", "- secrets=", "- WARN ", "- verdict=")) for x in ls)
+    return bool(ls) and bool(hd.fullmatch(ls[0])) and all(hd.fullmatch(x) if x.startswith("#") else x.startswith(("- GATE ", "- TESTS ", "- INTEGRITY", "- secrets=", "- WARN ", "- verdict=")) for x in ls)
 
 def cmd_audit(pos, fl, kv) -> int:
     c = cfg()
@@ -457,7 +457,7 @@ def cmd_audit(pos, fl, kv) -> int:
         bad += 1
     lgk = ".hermes/plans/AUDIT_LEDGER.md"; cs = card_rec(task) if chk and task else {}; ce = card_rec(task, True) if cs else {}; rec = cs or start_rec()
     win = bool(cs.get("t0")) and ce.get("start_t0") == cs.get("t0") and isinstance(ce.get("files"), dict)  # S-35: --check judges start -> end
-    mine = rec.get("files") if task and rec.get("task") == task and rec.get("version") == 2 else None  # S-280: only a card's own start record can call a hit OLD
+    rec = dict(rec, end_sha=ce.get("sha")) if win else rec; mine = questions.unmoved(sys.modules[__name__], rec) if task and rec.get("task") == task and rec.get("version") == 2 else None  # S-280: only a card's own start record can call a hit OLD
     sn, sl, so = secrets_scan(mine, ce["files"] if win else None); print(f"SECRETS {'OK' if not sn else 'FAIL ' + str(sn)} (names/lines only, never contents)")
     for x in sl[:10]: print("   ", x)
     if so: print(f"SECRETS OLD {len(so)} (file unchanged since the start of {task}: printed, no FAIL)", *so[:10], sep="\n    OLD ")
@@ -473,12 +473,12 @@ def cmd_audit(pos, fl, kv) -> int:
         if (sha(raw[:s1]) == ce.get("ledger_sha") if win else st40.get("sha") == sha(raw)) and proven40:
             out = [x for x in out if x != lgk]; ostat = f"{len(out)} outside OWNS" if out else f"ok (AUDIT_LEDGER.md: RE-AUDIT blocks of {task} only{', --check' if chk else ''})"
     if task and (not rec or rec.get("task") != task):  # a card audit without its own marker is unmeasurable
-        print(f"   NOTE .aw/task-start is {rec.get('task')!r}, not {task!r} -> run `aw.py start {task}` at the card start")
-        out = out + ["OWNS UNMEASURED (task-start mismatch)"]
+        print(f"   NOTE .aw/task-start is {rec.get('task')!r}, not {task!r} -> run `aw.py start {task}` at the card start"); out = out + ["OWNS UNMEASURED (task-start mismatch)"]
+    elif task: out = out + questions.copy_audit(sys.modules[__name__], task, rec)   # S-326
     if task and rec.get("card") and rec.get("task") == task:  # S-55: only the audited card's own record
         cp = card_path(task)
         if not cp.is_file() or sha(cp.read_bytes()) != rec.get("card"):
-            print(f"CARD-CHANGED {cp} -> deliberate card edit: `aw.py start {task} --fresh`")
+            print(f"CARD-CHANGED {cp} -> deliberate card edit is the architect's order: `aw.py start {task} --fresh --i-am-architect`")
             out = out + [f"CARD-CHANGED {cp}"]
     if task:
         co = card_owns(task)
@@ -504,8 +504,9 @@ def cmd_audit(pos, fl, kv) -> int:
         print(f"POST {len(post)} changed after the end snapshot of {task} (not judged)")
         for x in post[:10]: print("    POST", x + (" (deleted)" if x in g[1] else ""))
         for x in [k for k, v in (ce.get("state") or {}).items() if sn2.get(k) != v]: print("    POST-STATE", x)
-    bad += 1 if out else 0; sline = ""
+    bad += 1 if out else 0; sline = fresh = ""
     if task:
+        if rec.get("fresh") and rec.get("task") == task: fresh = f"WARN FRESH-START {task} {rec['fresh']}"; print(fresh)  # S-335
         ch = tripwire(rec, ce if win else None)
         if not (rec.get("state") or {}):
             sline = "state=UNMEASURED (legacy task-start: no fingerprint)"; print("STATE " + sline)
@@ -513,6 +514,9 @@ def cmd_audit(pos, fl, kv) -> int:
             print(f"STATE {'ok' if not ch else 'CHANGED (' + str(len(ch)) + ')'}")
             for x in ch: print("    ", x)
             bad += 1 if ch else 0; sline = f"state={'OK' if not ch else 'CHANGED ' + ','.join(ch)[:120]}"
+    weak = testshape.audit(ROOT, AW / "test_shape.json", TSD, rec if task else {})  # S-321: weaker than accepted and not declared = FAIL
+    if weak: bad += 1; sline += f" tests=WEAKER:{weak}"
+    if task and redproof.audit(task, card_path(task), rec): bad += 1; sline += " red=FAIL"   # S-324
     wl, go = PLANS / "WORKLOG.md", PLANS / "gate_output"; warn = ""
     if wl.is_file() and go.is_dir():
         newest = max((f.stat().st_mtime for f in go.glob("*.txt") if not f.name.startswith("audit-")), default=0)
@@ -521,25 +525,26 @@ def cmd_audit(pos, fl, kv) -> int:
     lw = ledger_tail_warn()
     if lw: print(lw)
     if task and not chk:
-        blk = (f"\n### RE-AUDIT {now()} after {task}\n- {gline}\n- {iline}\n- secrets={'OK' if not sn else 'FAIL'} owns={ostat} {sline}".rstrip()
-               + (f"\n- {warn}" if warn else "") + f"\n- verdict={'PASS' if not bad else 'FAIL'}\n")
+        blk = (f"\n### RE-AUDIT {now()} after {task}\n- {gline}\n- {testshape.state(ROOT, AW / 'test_shape.json')}\n- {iline}\n- secrets={'OK' if not sn else 'FAIL'} owns={ostat} {sline}".rstrip()
+               + "".join(f"\n- {w}" for w in (fresh, warn) if w) + f"\n- verdict={'PASS' if not bad else 'FAIL'}\n")
         r = ledger_append(blk); print("LEDGER", r); bad += 0 if r == "ok" else 1
     print("AUDIT " + ("PASS" if not bad else f"FAIL ({bad})")); return 1 if bad else 0
 # ---------------------------------------------------------------- worker + architect helpers
 def restart_report(rec: dict, tid: str) -> None:  # S-280: a RESTART keeps the first snapshot, so name what already moved
     lg = PLANS / "AUDIT_LEDGER.md"; k = ".hermes/plans/AUDIT_LEDGER.md"; out = owns_check(card_owns(tid), read_env(), rec)[1] if isinstance(rec.get("files"), dict) else []
     if k in out and own_blocks(lg.read_bytes(), to_int(rec["files"].get(k, [-1])[0]), lg.stat().st_size, tid, jload(AW / "ledger.json", {})): out.remove(k)
-    if moved := tripwire(rec) + out: print(f"  MOVED since the first start: {len(moved)} -> the audit will FAIL on these; `start {tid} --fresh` only on the architect's order", *moved[:10], sep="\n    MOVED ")
+    if moved := tripwire(rec) + out: print(f"  MOVED since the first start: {len(moved)} -> the audit will FAIL on these; `start {tid} --fresh --i-am-architect` only on the architect's order", *moved[:10], sep="\n    MOVED ")
 def cmd_start(pos, fl, kv) -> int:
-    if not pos: die("usage: aw.py start T-NNN [--fresh] -> run it as the FIRST step of a card", 2)
+    if not pos: die("usage: aw.py start T-NNN [--fresh --i-am-architect] -> run it as the FIRST step of a card", 2)
     tid = chk_id(pos[0]); prior = card_rec(tid); fresh = "--fresh" in fl
+    if prior and fresh and "--i-am-architect" not in fl: die(f"START REFUSED: {tid} has a start record; --fresh is the architect's order -> `aw.py start {tid} --fresh --i-am-architect`", 2)  # S-335
     if prior and not fresh:  # S-41: a plain restart never rebaselines away earlier out-of-OWNS writes
-        rec = prior; S = prior.get("files") or snap(); headline = f"RESTART {tid} (the first start stands; use --fresh to re-baseline)"
+        rec = prior; S = prior.get("files") or snap(); headline = f"RESTART {tid} (the first start stands; only the architect re-baselines)"
         TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.end.json", {})  # S-55: work after a restart is judged again, not POST
     else:
-        S = snap(); rec = {"version": 2, "task": tid, "t0": now(), "state": state_now(), "baseline_log": baseline_log_size(), "files": S}; cp = card_path(tid)
-        if cp.is_file(): rec["card"] = sha(cp.read_bytes())
-        TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.json", rec); jsave(TSD / f"{tid}.end.json", {})
+        S = snap(); rec = {"version": 2, "task": tid, "t0": now(), "state": state_now(), "baseline_log": baseline_log_size(), "files": S, **({"fresh": now()} if prior else {})}; cp = card_path(tid)
+        if cp.is_file(): rec["card"] = sha(cp.read_bytes()); rec["test_change"] = testshape.declared_in(rtext(cp))
+        rec["sha"] = questions.hashes(sys.modules[__name__], tid, S); questions.keep_copy(sys.modules[__name__], tid, rec); TSD.mkdir(parents=True, exist_ok=True); jsave(TSD / f"{tid}.json", rec); jsave(TSD / f"{tid}.end.json", {})
         headline = f"START {tid}"
     jsave(AW / "task-start", rec); print(headline); print(f"  fingerprint: {len(S)} files, {len(rec.get('state') or {})} state file(s) -> last row: OWNS='{','.join(card_owns(tid))}' bash tools/re_audit.sh {tid} re-checks them")
     if prior and not fresh: restart_report(rec, tid)
@@ -648,9 +653,9 @@ def next_id(kind: str = "T") -> str:
         if not (rel.startswith(".hermes/plans/") or rel == "AGENTS.md"): continue
         try: txt = rtext(p)
         except OSError: continue
-        # only REGISTER shapes count: a heading row, a card title "# T-001 - ...", a table row. Prose quoting an id is not a used id.
+        # S-339 (AUD-241): a line that BEGINS with the id, after list, heading, table, date or STATUS marks, is a register row, whatever follows. An id later in a line is prose.
         for line in txt.splitlines():
-            m2 = re.match(r"\s*(?:(?:#+\s*|\|\s*)(?:\d{4}-\d{2}-\d{2}\s*\|?\s*)?|-\s+(?=" + re.escape(kind) + r"-\d{1,5}\s*[|(]))?(" + re.escape(kind) + r")-(\d{1,5})(?![0-9])", line)
+            m2 = re.match(r"\s*(?:(?:[-*+]|\d+\.|#+|\|)\s*)?(?:\*\*)?(?:(?:\d{4}-\d{2}-\d{2}|STATUS:?(?=\s)|\|)\s*)*(?:\*\*)?(" + re.escape(kind) + r")-(\d{1,5})(?![0-9])", line)
             if m2: used.add(int(m2.group(2)))
     bdir = PLANS / "backups"
     if bdir.is_dir(): used.update(int(m.group(1)) for m in (rx.match(d.name) for d in bdir.iterdir()) if m)
@@ -664,27 +669,20 @@ def cmd_next_id(pos, fl, kv) -> int:
 def cmd_ask(pos, fl, kv) -> int:
     if not pos: die('usage: aw.py ask "question" (usually via worker_report.py --ask)', 2)
     if len(pos) == 1 and pos[0] in ("-h", "--help"): die('usage: aw.py ask "question" (usually via worker_report.py --ask)', 2)
-    qp = PLANS / "QUESTIONS.md"
-    if not qp.is_file(): write_utf8(qp, "# QUESTIONS\n")
-    n = max([int(x) for x in re.findall(r"^## Q-(\d+)", rtext(qp), re.M)] or [0]) + 1; body = _oneline(" ".join(pos))
-    with qp.open("a", encoding="utf-8", newline="\n") as f: f.write(f"\n## Q-{n:03d} | {now()} | OPEN\n> {body}\n")
-    print(f"ASKED Q-{n:03d}"); return 0
+    print("ASKED " + questions.ask(PLANS, str(start_rec().get("task") or ""), _oneline(" ".join(pos)), now())); return 0
 def cmd_answer(pos, fl, kv) -> int:
     if len(pos) < 2: die('usage: aw.py answer Q-NNN "text" -> the architect/author answers a worker question', 2)
     if len(pos) == 2 and pos[1] in ("-h", "--help"): die('usage: aw.py answer Q-NNN "text" -> the architect/author answers a worker question', 2)
-    if not re.match(r"^Q-\d{3,4}$", pos[0]): die(f"answer: {pos[0]!r} is not a question id -> `aw.py next-id Q` or see QUESTIONS.md", 2)
-    qp = PLANS / "QUESTIONS.md"; txt = rtext(qp) if qp.is_file() else ""
-    if not re.search(rf"^## {re.escape(pos[0])} \|", txt, re.M):
-        die(f"answer: {pos[0]} is not in .hermes/plans/QUESTIONS.md -> run `aw.py report` for the open questions", 1)
+    if not re.fullmatch(r"Q-\d{3,4}|Q-(?:T|CHK|SPEC)-\d{3,5}-\d+", pos[0]): die(f"answer: {pos[0]!r} is not a question id -> `aw.py next-id Q` or see QUESTIONS.md", 2)
+    qp = questions.home(PLANS, pos[0]); txt = rtext(qp) if qp else ""
+    if qp is None: die(f"answer: {pos[0]} is not in .hermes/plans/QUESTIONS.md or questions/ -> run `aw.py report` for the open questions", 1)
     body = _oneline(" ".join(pos[1:]))
     if re.match(r"(?i)^(ANSWER\s+Q-\d|#{1,6}\s)", body): body = "> " + body
-    with qp.open("a", encoding="utf-8", newline="\n") as f:
+    with questions.locked(PLANS), qp.open("a", encoding="utf-8", newline="\n") as f:
         if txt and not txt.endswith("\n"): f.write("\n")
         f.write(f"ANSWER {pos[0]} {time.strftime('%Y-%m-%d')} {body}\n")
     print(f"ANSWERED {pos[0]}"); return 0
-def open_questions() -> list[str]:
-    qp = PLANS / "QUESTIONS.md"; txt = rtext(qp) if qp.is_file() else ""
-    answered = set(re.findall(r"^ANSWER (Q-\d+)", txt, re.M)); return [m for m in re.findall(r"^## (Q-\d+) \|", txt, re.M) if m not in answered]
+def open_questions() -> list[str]: return questions.open_ids(PLANS)
 def queue_progress() -> str:
     qs = sorted(PLANS.glob("cards/QUEUE*.md"), key=lambda p: p.stat().st_mtime) if (PLANS / "cards").is_dir() else []
     qs = [q for q in qs if "template" not in q.name.lower()]
@@ -925,6 +923,7 @@ def doctor_checks() -> list:
     cmd = c.get("TEST_CMD", ""); prog = _prog_of(cmd); lvl = _prog_ok(prog, c) if cmd else "FAIL"
     add(lvl, "TEST_CMD", (f"`{prog}` found on PATH" if lvl == "OK" else f"`{prog}` not found -> TEST_CMD will fail with exit=127")
         if cmd else "TEST_CMD is empty -> set the ONE command that runs your suite")
+    add(*testshape.unseen_crash(c))   # S-341
     if os.environ.get("PYTHONPATH"):
         add("WARN", "PYTHONPATH", f"host PYTHONPATH is set -> stripped for the gate and checks.d (/gate and /audit are safe); shell commands in cards still inherit it")
     else: add("OK", "PYTHONPATH", "not set")
@@ -1007,7 +1006,8 @@ COMMANDS = {
     "integrity": (cmd_integrity, "integrity [--write-baseline --i-am-architect] [--allow g1,g2]", ("--write-baseline", "--i-am-architect")),
     "ratchet": (cmd_ratchet, "ratchet [--raise N --i-am-architect]", ("--i-am-architect",)),
     "doctor": (cmd_doctor, "doctor", ()),
-    "start": (cmd_start, "start T-NNN [--fresh]", ("--fresh",)),
+    "start": (cmd_start, "start T-NNN [--fresh --i-am-architect]", ("--fresh", "--i-am-architect")),
+    "after-timeout": (lambda pos, fl, kv: questions.after_timeout(sys.modules[__name__], pos), "after-timeout T-NNN", ()),   # S-325
     "restore": (cmd_restore, "restore T-NNN [--dry-run] [--force]", ("--dry-run", "--force")),
     "backup": (cmd_backup, "backup T-NNN path [path..]", ()),
     "patch": (cmd_patch, "patch FILE OLD.txt NEW.txt", ()),

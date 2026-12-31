@@ -34,6 +34,7 @@ Every turn re-sends your whole context: the turn is what costs, so never go call
 Start the children in one message, see each one reported as started, and only then wait, alone, in the NEXT message: a wait sent together with a start can run before that child exists.
 - Helpers are read-only unless the task says otherwise. Up to 4 at once when their questions are independent (2 while a card engineer runs, none while a worker changes the tree): start them together, then wait until every one has reported before you think about the results. One helper per topic, not one per command.
 - A helper's NOT FOUND is a lead, not a proof: before a decision rests on it, run one search yourself.
+- `stuck.py` prints `CUT <child> <time>` for a child of this session whose last turn hit the length limit: a child marked CUT gave no result, split its task and send it again.
 - Two card engineers at once is the default when the next two card-able PLAN steps have disjoint OWNS in MODULES.md and neither needs the other's output: run `aw.py next-id T` once and give each an id range and its own queue file name, with this line: "Parallel run: write your plan note to .hermes/plans/gate_output/<step>.s6.md, NOT into PLAN_latest.md; dry-run only in your own scratch copy." Merge the notes yourself. Before starting, say which steps run in parallel or why they cannot. Then the worker runs the queues one after another.
 - Never a worker and a card engineer, or two workers, at the same time: the worker changes the tree the card engineer dry-runs against.
 
